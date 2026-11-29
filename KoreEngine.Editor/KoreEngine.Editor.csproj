@@ -10,7 +10,12 @@
 
     <!-- Force MSBuild à tout recopier (ImGui.NET.dll, Roslyn, etc.) dans le dossier bin -->
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <ApplicationIcon>icon.ico</ApplicationIcon>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Content Include="icon.ico" />
+  </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="ImGui.NET" Version="1.91.6.1" />
