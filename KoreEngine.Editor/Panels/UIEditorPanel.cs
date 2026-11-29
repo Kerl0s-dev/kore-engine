@@ -190,7 +190,7 @@ public class UIEditorPanel
         if (io.KeyCtrl)
         {
             float factor = MathF.Pow(1f + ZoomStep, io.MouseWheel);
-            cameraTargetZoom = System.Math.Clamp(cameraTargetZoom * factor, ZoomMin, ZoomMax);
+            cameraTargetZoom = Math.Clamp(cameraTargetZoom * factor, ZoomMin, ZoomMax);
             zoomAnchor = mouseViewport;
         }
         else

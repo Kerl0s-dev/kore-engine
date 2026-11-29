@@ -48,10 +48,10 @@ public static class EditorIcons
     {
         if (renderer == null) return;
 
-        string root = Path.Combine(Directory.GetCurrentDirectory(), "Icons");
+        string root = Path.Combine(Directory.GetCurrentDirectory(), "Editor", "Icons");
         if (!Directory.Exists(root))
         {
-            Console.WriteLine($"[EditorIcons] Dossier d'icônes introuvable : {root}");
+            Logger.Warning($"[EditorIcons] Dossier d'icônes introuvable : {root}");
             return;
         }
 
