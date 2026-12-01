@@ -1,4 +1,4 @@
-using ImGuiNET;
+﻿using ImGuiNET;
 using SDL3;
 
 namespace KoreEngine;
@@ -112,12 +112,17 @@ public partial class EditorWindow
         SceneManager.OnSceneChanging += () => EditorSelection.Selected = null;
 
         SceneManager.AssetsDirectory = Path.Combine(ProjectPanel.FindProjectRoot(), "Assets");
-    }
 
-    private static void Main(string[] args)
-    {
-        var window = new EditorWindow("KoreEngine Editor", 1280, 720);
-        window.Run();
+        RefreshPlayerSource();
+        if (_playerSource is not null)
+        {
+            Logger.Log($"[Player] Source résolue : {_playerSource.ExecutablePath}");
+        }
+        else
+        {
+            Logger.Warning("[Player] Aucun Player précompilé trouvé au démarrage.");
+            EnginePaths.LogDiagnostic(Logger.Warning);
+        }
     }
 
     public void Run()

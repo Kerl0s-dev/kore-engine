@@ -135,12 +135,15 @@ public sealed class HubWindow : IDisposable
         // Lecture disque potentiellement lente : hors du thread de rendu.
         Task.Run(() =>
         {
+            // Tous les projets utilisent le même éditeur : on affiche la version du moteur installé
+            string engineVersion = GetEngine()?.Version ?? "—";
+
             foreach (var item in items)
             {
                 item.Exists = item.Entry.Exists;
                 if (!item.Exists) RecentProjectsStore.Remove(item.Entry.Path);
 
-                item.EditorVersion = ProjectInfoService.GetEngineVersion(item.Path);
+                item.EditorVersion = engineVersion;
                 item.Size = ProjectInfoService.FormatSize(ProjectInfoService.GetDirectorySize(item.Path));
             }
         });
@@ -160,9 +163,9 @@ public sealed class HubWindow : IDisposable
         RefreshButtons();
         loadingDialog!.Show(project.Name);
 
-        string? engineDir = GetEngineDir();
+        var engine = GetEngine();
 
-        // Tout le chargement (synchro des dépendances, clean, build) tourne hors du thread de
+        // Tout le chargement (préparation du projet, lancement) tourne hors du thread de
         // rendu pour que la fenêtre de chargement reste animée. Les callbacks repassent par
         // RunOnMain. (LaunchExe met déjà à jour la date « dernière ouverture ».)
         Task.Run(() =>
@@ -171,7 +174,7 @@ public sealed class HubWindow : IDisposable
             {
                 EditorLauncher.OpenProject(
                     project.Entry,
-                    engineDir,
+                    engine,
                     line =>
                     {
                         Console.WriteLine(line);
@@ -207,7 +210,7 @@ public sealed class HubWindow : IDisposable
         });
     }
 
-    string? GetEngineDir() => HubSettingsStore.Load().EngineDir ?? EngineLocator.AutoDetect();
+    EngineLayout? GetEngine() => EngineLayout.Locate(HubSettingsStore.Load().EngineDir);
 
     void RunOnMain(Action action) => mainThreadQueue.Enqueue(action);
 
@@ -222,10 +225,10 @@ public sealed class HubWindow : IDisposable
 
     void CreateProject(string name, string parentFolder)
     {
-        string? engineDir = GetEngineDir();
-        if (engineDir == null)
+        var engine = GetEngine();
+        if (engine == null)
         {
-            newProjectDialog!.SetError("Engine folder not found (KoreEngine.Core / Editor not compiled ?).");
+            newProjectDialog!.SetError("Engine not found (KoreEngine.Editor not compiled, or incomplete distribution ?).");
             return;
         }
 
@@ -236,7 +239,7 @@ public sealed class HubWindow : IDisposable
             try
             {
                 Directory.CreateDirectory(parentFolder);
-                ProjectScaffolder.Create(engineDir, parentFolder, name, Console.WriteLine);
+                ProjectScaffolder.Create(engine, parentFolder, name, Console.WriteLine);
 
                 string projectPath = Path.Combine(parentFolder, name);
                 RecentProjectsStore.AddOrUpdate(new RecentProjectEntry(name, projectPath, DateTime.Now));

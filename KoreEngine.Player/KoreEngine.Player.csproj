@@ -1,0 +1,37 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- Player générique précompilé : l'export d'un jeu le copie et y ajoute Assets/, Scripts.dll et Game.cfg.
+         Il ne dépend que du Runtime (ni ImGui, ni Roslyn, ni l'éditeur). -->
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AssemblyName>KoreEngine.Player</AssemblyName>
+    <RootNamespace>KoreEngine</RootNamespace>
+    <ApplicationIcon Condition="'$(OS)' == 'Windows_NT'">..\icon.ico</ApplicationIcon>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <ApplicationIcon>icon.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Content Include="icon.ico" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="SDL3-CS" Version="3.4.20" />
+    <PackageReference Include="SDL3-CS.Windows" Version="3.4.20" />
+    <PackageReference Include="SDL3-CS.Windows.Image" Version="3.4.8.1" />
+    <PackageReference Include="SDL3-CS.Windows.Mixer" Version="3.2.4.15" />
+    <PackageReference Include="SDL3-CS.Windows.Shadercross" Version="3.0.0.15" />
+    <PackageReference Include="SDL3-CS.Windows.TTF" Version="3.2.2.15" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="KoreEngine.Core">
+      <HintPath>..\KoreEngine.Core\bin\Release\net10.0\KoreEngine.Core.dll</HintPath>
+    </Reference>
+  </ItemGroup>
+
+</Project>

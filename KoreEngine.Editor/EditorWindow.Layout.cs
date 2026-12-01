@@ -1,9 +1,23 @@
-using ImGuiNET;
+﻿using ImGuiNET;
 
 namespace KoreEngine;
 
 partial class EditorWindow
 {
+    private PlayerSource? _playerSource;
+
+    /// <summary>
+    /// Résout ou rafraîchit la source du Player précompilé (par ex. au démarrage de l'éditeur
+    /// ou après une recompilation de KoreEngine.Player).
+    /// </summary>
+    public void RefreshPlayerSource(string? explicitEngineDir = null, string? targetFramework = null)
+    {
+        _playerSource = EnginePaths.ResolvePlayerSource(explicitEngineDir, targetFramework);
+    }
+
+    private PlayerSource? GetOrResolvePlayerSource() =>
+        _playerSource ??= EnginePaths.ResolvePlayerSource();
+
     /// <summary>Dockspace ImGui plein écran qui accueille tous les panneaux éditeur.</summary>
     void DrawDockspace()
     {
@@ -102,15 +116,22 @@ partial class EditorWindow
         if (ImGui.Button(buildLabel))
         {
             string projectRoot = ProjectPanel.FindProjectRoot();
+            PlayerSource? playerSource = GetOrResolvePlayerSource();
+
             string buildPlatform = OperatingSystem.IsWindows() ? "Windows" :
                 OperatingSystem.IsLinux() ? "Linux" : "plateforme non supportée";
             Logger.Log($"[Build] Démarrage du build (Release, {buildPlatform}, self-contained)...");
 
-            BuildService.Build(projectRoot, Title, onLogLine: Logger.Log, onFinished: success =>
-            {
-                if (success) Logger.Sucess("[Build] Build terminé avec succès — voir le dossier Build/ du projet.");
-                else Logger.Error("[Build] Échec du build — voir les lignes ci-dessus dans la Console.");
-            });
+            BuildService.Build(
+                projectRoot,
+                Title,
+                playerSource,
+                onLogLine: Logger.Log,
+                onFinished: success =>
+                {
+                    if (success) Logger.Sucess("[Build] Build terminé avec succès — voir le dossier Build/ du projet.");
+                    else Logger.Error("[Build] Échec du build — voir les lignes ci-dessus dans la Console.");
+                });
         }
         ImGui.EndDisabled();
 

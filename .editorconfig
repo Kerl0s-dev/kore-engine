@@ -1,0 +1,16 @@
+# Conventions de formatage du dépôt (n'impose rien au compilateur)
+root = true
+
+[*.cs]
+charset = utf-8-bom
+end_of_line = crlf
+indent_style = space
+indent_size = 4
+
+# Un fichier = un namespace de fichier (déjà le cas dans tout le moteur)
+csharp_style_namespace_declarations = file_scoped:suggestion
+
+# Code mort : signalé dans l'IDE sans bloquer la compilation
+dotnet_diagnostic.IDE0005.severity = suggestion
+dotnet_diagnostic.IDE0051.severity = suggestion
+dotnet_diagnostic.IDE0052.severity = suggestion

@@ -48,7 +48,8 @@ public static class EditorIcons
     {
         if (renderer == null) return;
 
-        string root = Path.Combine(Directory.GetCurrentDirectory(), "Editor", "Icons");
+        // Les icônes vivent à côté de l'exécutable de l'éditeur, pas dans le projet
+        string root = Path.Combine(AppContext.BaseDirectory, "Icons");
         if (!Directory.Exists(root))
         {
             Logger.Warning($"[EditorIcons] Dossier d'icônes introuvable : {root}");

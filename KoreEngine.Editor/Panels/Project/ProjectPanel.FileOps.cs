@@ -176,18 +176,8 @@ partial class ProjectPanel
             pendingImportFile = list[0];
     }
 
-    public static string FindProjectRoot()
-    {
-        string dir = Directory.GetCurrentDirectory();
-        for (int i = 0; i < 6 && dir != null; i++)
-        {
-            if (Directory.GetFiles(dir, "*.csproj").Length > 0 ||
-                Directory.GetFiles(dir, "*.sln").Length > 0)
-                return dir;
-            dir = Directory.GetParent(dir)?.FullName!;
-        }
-        return Directory.GetCurrentDirectory();
-    }
+    /// <summary>Racine du projet ouvert (donnée à l'éditeur au démarrage, voir ProjectContext).</summary>
+    public static string FindProjectRoot() => ProjectContext.Root;
 
     static void OpenInEditor(string path) => ExternalEditor.OpenFileAtLine(path, 1);
 

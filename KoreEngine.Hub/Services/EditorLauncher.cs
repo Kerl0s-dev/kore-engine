@@ -1,112 +1,75 @@
-using KoreEngine.Hub.Models;
+﻿using KoreEngine.Hub.Models;
 using System.Diagnostics;
 
 namespace KoreEngine.Hub.Services;
 
+/// <summary>
+/// Ouvre un projet : l'éditeur est un exécutable unique (KoreEngine.Editor), déjà compilé, qu'on lance avec
+///   --project &lt;dossier du projet&gt;
+/// Plus de dotnet clean/build/publish à chaque ouverture, et plus de SDK .NET nécessaire pour éditer.
+/// </summary>
 public static class EditorLauncher
 {
+    // Délai pendant lequel on surveille un plantage au démarrage (DLL native manquante, projet illisible...)
     const int StartupGraceMs = 4000;
 
-    public static void OpenProject(
-        RecentProjectEntry entry,
-        string? engineDir,
-        Action<string> onLogLine,
-        Action<bool> onBuildFinished,
-        Action<string>? onStage = null)
+    /// <param name="onStage">Étape en cours (préparation du projet, lancement).</param>
+    /// <param name="onFinished">true seulement si l'éditeur a démarré et ne s'est pas arrêté aussitôt.</param>
+    public static void OpenProject(RecentProjectEntry entry, EngineLayout? engine, Action<string> onLogLine, Action<bool> onFinished, Action<string>? onStage = null)
     {
-        if (!Directory.Exists(entry.Path))
-        {
-            onLogLine($"[EditorLauncher] Project folder not found : {entry.Path}");
-            onBuildFinished(false);
-            return;
-        }
-
-        string? editorExe = ResolveStandaloneEditorExe(engineDir, onLogLine);
-        if (editorExe == null || !File.Exists(editorExe))
-        {
-            onLogLine($"[EditorLauncher] Standalone editor executable not found ({editorExe ?? "null"}).");
-            onBuildFinished(false);
-            return;
-        }
-
-        // Optionnel : mettre à jour uniquement les dépendances Core/Player si nécessaire
-        if (!string.IsNullOrWhiteSpace(engineDir))
-        {
-            onStage?.Invoke("Synchronization of core dependencies...");
-            SyncEngineDependencies(entry, engineDir, onLogLine);
-        }
-
-        onStage?.Invoke("Launching standalone editor...");
         try
         {
-            LaunchStandaloneEditor(editorExe, entry, onLogLine);
-            onBuildFinished(true);
+            if (engine == null)
+            {
+                onLogLine("Editor not found : compile KoreEngine.Editor (source repository) or use a complete engine distribution.");
+                onFinished(false);
+                return;
+            }
+
+            if (!Directory.Exists(entry.Path))
+            {
+                onLogLine($"Project folder not found : {entry.Path}");
+                onFinished(false);
+                return;
+            }
+
+            onStage?.Invoke("Preparing the project...");
+            ProjectScaffolder.SyncScriptsProject(entry.Path, entry.Name, engine.RuntimeDll, onLogLine);
+
+            onStage?.Invoke("Starting the editor...");
+            Launch(entry, engine, onLogLine);
+
+            onFinished(true);
         }
         catch (Exception ex)
         {
-            onLogLine($"[EditorLauncher] Not possible to launch : {ex.Message}");
-            onBuildFinished(false);
+            onLogLine($"error: {ex.Message}");
+            onFinished(false);
         }
     }
 
-    static string? ResolveStandaloneEditorExe(string? engineDir, Action<string> onLogLine)
+    static void Launch(RecentProjectEntry entry, EngineLayout engine, Action<string> onLogLine)
     {
-        string exeName = OperatingSystem.IsWindows() ? "KoreEngine.Editor.exe" : "KoreEngine.Editor";
-
-        // 1. À côté du Hub (cas d'une distribution/installation côte à côte)
-        string besideHub = Path.Combine(AppContext.BaseDirectory, exeName);
-        if (File.Exists(besideHub))
-            return besideHub;
-
-        // 2. Depuis engineDir (ex: KoreEngine.Editor/bin/Release/net10.0/... ou publish/)
-        if (!string.IsNullOrWhiteSpace(engineDir))
-        {
-            string editorBinRoot = Path.Combine(engineDir, "KoreEngine.Editor", "bin");
-            if (Directory.Exists(editorBinRoot))
-            {
-                string? candidate = Directory.GetFiles(editorBinRoot, exeName, SearchOption.AllDirectories)
-                    .OrderByDescending(File.GetLastWriteTimeUtc)
-                    .FirstOrDefault();
-
-                if (candidate != null)
-                    return candidate;
-            }
-        }
-
-        onLogLine($"[EditorLauncher] Searched '{exeName}' beside Hub and under '{engineDir}'.");
-        return null;
-    }
-
-    public static void SyncEngineDependencies(RecentProjectEntry entry, string? engineDir, Action<string> onLogLine)
-    {
-        if (string.IsNullOrWhiteSpace(engineDir))
-        {
-            onLogLine("[EditorLauncher] Engine folder not found — resynchronization ignored.");
-            return;
-        }
-
-        ProjectScaffolder.RefreshDependencies(engineDir, entry.Path, entry.Name, onLogLine);
-    }
-
-    static void LaunchStandaloneEditor(string editorExe, RecentProjectEntry entry, Action<string> onLogLine)
-    {
-        string editorDir = Path.GetDirectoryName(editorExe)!;
-
+        // On redirige la sortie pour VOIR pourquoi l'éditeur plante au démarrage (DLL ou
+        // référence manquante, ex. SDL3...). Les flux doivent rester lus pendant toute la vie
+        // du processus, sinon il se bloquerait quand le tampon du tube est plein : après le
+        // délai de démarrage on continue donc à les vider, mais sans les afficher.
         var startInfo = new ProcessStartInfo
         {
-            FileName = editorExe,
-            Arguments = $"--project \"{entry.Path}\"",
-            WorkingDirectory = editorDir,
+            FileName = engine.EditorExe,
+            WorkingDirectory = entry.Path,
             UseShellExecute = false,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             CreateNoWindow = true
         };
+        startInfo.ArgumentList.Add("--project");
+        startInfo.ArgumentList.Add(entry.Path);
 
         var process = Process.Start(startInfo)
             ?? throw new InvalidOperationException("Not able to start the editor.");
 
-        int reporting = 1;
+        int reporting = 1; // 1 = on affiche la sortie, 0 = on la jette
         void OnData(string? line)
         {
             if (!string.IsNullOrWhiteSpace(line) && Volatile.Read(ref reporting) == 1)
@@ -120,7 +83,7 @@ public static class EditorLauncher
 
         bool exited = process.WaitForExit(StartupGraceMs);
         if (exited)
-            process.WaitForExit();
+            process.WaitForExit(); // vide la sortie asynchrone restante
 
         Volatile.Write(ref reporting, 0);
 

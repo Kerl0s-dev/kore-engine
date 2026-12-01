@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 
 namespace KoreEngine.Hub.Services;
 
@@ -44,21 +44,4 @@ public static class ProjectInfoService
     /// le moteur source — un vieux projet non reconstruit affichera donc la
     /// version qu'il utilise réellement, pas la version courante du moteur.
     /// </summary>
-    public static string GetEngineVersion(string projectPath)
-    {
-        string dllPath = Path.Combine(projectPath, "bin", "Release", "net10.0", "KoreEngine.Core.dll");
-
-        if (!File.Exists(dllPath))
-            return "—";
-
-        try
-        {
-            var info = FileVersionInfo.GetVersionInfo(dllPath);
-            return info.FileVersion ?? info.ProductVersion ?? "—";
-        }
-        catch
-        {
-            return "—";
-        }
-    }
 }

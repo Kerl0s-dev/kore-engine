@@ -1,4 +1,4 @@
-namespace KoreEngine.Hub.Services;
+﻿namespace KoreEngine.Hub.Services;
 
 public static class EngineLocator
 {

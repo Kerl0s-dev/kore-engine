@@ -24,7 +24,7 @@ Le moteur est scindé en **trois projets**, tous référencés par `KoreEngine.s
 KoreEngine/
 ├── KoreEngine.slnx
 ├── Directory.Build.props             # VersionPrefix unique (1.0.0) → AssemblyVersion / FileVersion
-├── KoreEngine.Runtime/               # Library — Engine/, Components/, Core/, Physics/, Input/, Animation/
+├── KoreEngine.Runtime/               # Library — Core/, Components/, Rendering/, Physics/, Assets/, Scenes/, ...
 ├── KoreEngine.Editor/                # Library — éditeur ImGui, ProjectReference vers Runtime
 ├── KoreEngine.Hub/                   # WinExe SDL — launcher multi-projets (AssemblyName "Kore Engine Hub")
 └── docs/
@@ -39,6 +39,32 @@ Chaque projet de jeu généré par le Hub est **son propre éditeur** : `Program
 ### Versionnement
 
 `Directory.Build.props` définit `VersionPrefix`. Le Hub (`ProjectInfoService.GetEngineVersion`) affiche, pour chaque projet, le `FileVersion` du `KoreEngine.Runtime.dll` copié dans **son propre** `bin/Debug/net10.0` — donc la version réellement utilisée, pas celle du moteur source.
+
+## Organisation des dossiers
+
+Les types restent presque tous dans le namespace plat `KoreEngine` : les dossiers servent à ranger, pas à nommer, et les scripts de jeu n'ont donc besoin que de `using KoreEngine;`.
+
+```text
+KoreEngine.Runtime/
+├── Application/    # GameLoop (boucle du Player), ProjectSettings
+├── Assets/         # AssetMeta, AssetPaths, TextureCache, FontManager, PrefabManager, réglages d'import
+├── Audio/          # AudioManager
+├── Components/     # Transform, puis Rendering/ Physics/ Audio/ Animation/ UI/
+├── Core/           # Component, GameObject, Scene, InspectorField, KoreEvent, Vector2, Color, attributs
+├── Diagnostics/    # Logger, FileLogger (player.log), Gizmo
+├── Input/  Mathematics/  Physics/  Time/
+├── Rendering/      # Renderer, RenderTexture, RenderQueue, PostProcessor, SortingLayers
+│   └── Shaders/    # Shader, ShaderCache, ShaderTemplate, Material, MaterialParamSet
+└── Scenes/         # SceneManager, SceneSerializer
+
+KoreEngine.Editor/
+├── Build/  Scripting/  Shaders/    # outillage de l'éditeur : BuildService, ScriptCompiler/Watcher, ShaderWatcher
+├── Panels/         # un panneau = une classe ; les plus gros sont découpés en fichiers partiels
+│   ├── Inspector/  Project/  Timeline/
+└── Widgets/  Components/
+```
+
+Conventions : un type principal par fichier (un petit enum ou DTO peut rester avec son propriétaire) ; une classe qui dépasse quelques centaines de lignes est découpée en `Classe.Theme.cs` (classe partielle) ; ce qui sert uniquement à l'éditeur (lancer `dotnet`, surveiller des fichiers) ne va jamais dans le Runtime, car celui-ci est embarqué dans chaque jeu exporté.
 
 ## Séparation Runtime / Editor / Hub
 

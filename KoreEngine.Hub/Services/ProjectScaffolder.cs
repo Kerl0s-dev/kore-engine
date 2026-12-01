@@ -1,25 +1,20 @@
-using System.Runtime.InteropServices;
+﻿using System.Runtime.InteropServices;
+using System.Security;
+using System.Text.RegularExpressions;
 
 namespace KoreEngine.Hub.Services;
 
+/// <summary>
+/// Crée un projet de jeu. Un projet ne contient plus ni éditeur, ni Player, ni copie du moteur :
+/// seulement ses contenus (Assets/, Packages/), sa disposition de fenêtres (imgui.ini) et un
+/// projet Scripts (.Scripts.csproj + .sln) qui sert à éditer les scripts dans Visual Studio.
+/// L'éditeur, partagé par tous les projets, est lancé avec le chemin du projet (voir EditorLauncher).
+/// </summary>
 public static class ProjectScaffolder
 {
-    public static void Create(string engineDir, string targetDir, string projectName, Action<string>? onLog = null)
+    public static void Create(EngineLayout engine, string targetDir, string projectName, Action<string>? onLog = null)
     {
         void Log(string msg) => onLog?.Invoke(msg);
-
-        string runtimeOutputDir = ResolveEngineOutputDir(engineDir, "KoreEngine.Core");
-        string editorOutputDir = ResolveEngineOutputDir(engineDir, "KoreEngine.Editor");
-        string runtimeDll = Path.Combine(runtimeOutputDir, "KoreEngine.Core.dll");
-        string editorDll = Path.Combine(editorOutputDir, "KoreEngine.Editor.dll");
-
-        foreach (var (label, path) in new[] { ("Core", runtimeDll), ("Editor", editorDll) })
-        {
-            if (!File.Exists(path))
-                throw new Exception(
-                    $"KoreEngine.{label}.dll not found : {path}\n" +
-                    $"Compile KoreEngine first.{label}.csproj before creating a new project.");
-        }
 
         string projectPath = Path.Combine(targetDir, projectName);
 
@@ -27,23 +22,167 @@ public static class ProjectScaffolder
             throw new Exception($"The target folder is not empty : {projectPath}");
 
         Directory.CreateDirectory(projectPath);
-
         Log($"[ProjectScaffolder] Creation of the project '{projectName}' in {targetDir}");
 
-        //File.Copy(Path.Combine(engineDir, "icon.ico"), Path.Combine(projectPath, "icon.ico"));
-        CreateAssetsStructure(projectPath, Log);
-        WriteProgramCs(projectPath, projectName, Log);
-        WriteCsproj(projectPath, projectName, runtimeDll, editorDll, Log);
-        WriteScriptsCsproj(projectPath, projectName, runtimeDll, Log);
-        WritePlayerProject(projectPath, projectName, runtimeDll, engineDir, Log);
+        Directory.CreateDirectory(Path.Combine(projectPath, "Assets"));
+        WriteScriptsCsproj(projectPath, projectName, engine.RuntimeDll, Log);
         WriteSln(projectPath, projectName, Log);
-        WriteImGui(engineDir, projectPath, Log);
-        WriteEditorIcons(engineDir, projectPath, Log);
-        WritePackages(engineDir, projectPath, Log);
-        CopyEngineDependencies(engineDir, Path.Combine(projectPath, "bin", "Release", "net10.0"),
-            ["KoreEngine.Core", "KoreEngine.Editor"], Log);
+        WriteGitIgnore(projectPath, Log);
+        WriteImGui(engine.TemplatesDir, projectPath, Log);
+        WritePackages(engine.TemplatesDir, projectPath, Log);
 
         Log("[ProjectScaffolder] Project created successfully.");
+    }
+
+    /// <summary>
+    /// Appelé à chaque ouverture : le moteur a pu être déplacé ou mis à jour, on repointe donc le
+    /// .Scripts.csproj vers le KoreEngine.Runtime.dll courant (IntelliSense des scripts dans Visual Studio).
+    /// Un projet créé avant l'éditeur unique est ainsi migré sans rien casser.
+    /// </summary>
+    public static void SyncScriptsProject(string projectPath, string projectName, string runtimeDll, Action<string>? onLog = null)
+    {
+        string csproj = Path.Combine(projectPath, $"{projectName}.Scripts.csproj");
+
+        if (!File.Exists(csproj))
+        {
+            WriteScriptsCsproj(projectPath, projectName, runtimeDll, line => onLog?.Invoke(line));
+            return;
+        }
+
+        string text = File.ReadAllText(csproj);
+        string escaped = SecurityElement.Escape(runtimeDll) ?? runtimeDll;
+
+        string updated = Regex.Replace(
+            text,
+            @"(<Reference\s+Include=""KoreEngine\.Core""\s*>\s*<HintPath>)[^<]*(</HintPath>)",
+            m => m.Groups[1].Value + escaped + m.Groups[2].Value,
+            RegexOptions.Singleline);
+
+        if (updated != text)
+        {
+            File.WriteAllText(csproj, updated);
+            onLog?.Invoke($"[ProjectScaffolder] Reference to KoreEngine.Core updated : {runtimeDll}");
+        }
+    }
+
+    static void WriteScriptsCsproj(string targetDir, string projectName, string runtimeDll, Action<string> log)
+    {
+        string content =
+$@"<Project Sdk=""Microsoft.NET.Sdk"">
+
+	<PropertyGroup>
+		<OutputType>Library</OutputType>
+		<TargetFramework>net10.0</TargetFramework>
+		<ImplicitUsings>enable</ImplicitUsings>
+		<Nullable>disable</Nullable>
+		<AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+		<EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<Compile Include=""Assets/**/*.cs"" />
+	</ItemGroup>
+
+    <PropertyGroup>
+        <DefineConstants>$(DefineConstants);KORE_ENGINE_EDITOR</DefineConstants>
+    </PropertyGroup>
+
+	<ItemGroup>
+		<PackageReference Include=""SDL3-CS"" Version=""3.4.10.2"" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<Reference Include=""KoreEngine.Core"">
+			<HintPath>{SecurityElement.Escape(runtimeDll)}</HintPath>
+			<Private>False</Private>
+		</Reference>
+	</ItemGroup>
+</Project>
+";
+        File.WriteAllText(Path.Combine(targetDir, $"{projectName}.Scripts.csproj"), content);
+        log($"[ProjectScaffolder] File 'Scripts.csproj' written : {targetDir}{Path.DirectorySeparatorChar}{projectName}.Scripts.csproj");
+    }
+
+    // Solution Visual Studio : contient uniquement le projet Scripts
+    static void WriteSln(string targetDir, string projectName, Action<string> log)
+    {
+        string scriptsGuid = Guid.NewGuid().ToString("B").ToUpper();
+        string typeGuid = "{9A19103F-16F7-4668-BE54-9A1E7A4F7556}";
+
+        string content = $@"Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project(""{typeGuid}"") = ""{projectName}.Scripts"", ""{projectName}.Scripts.csproj"", ""{scriptsGuid}""
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{scriptsGuid}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{scriptsGuid}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+EndGlobal";
+
+        File.WriteAllText(Path.Combine(targetDir, $"{projectName}.sln"), content);
+        log($"[ProjectScaffolder] File '.sln' written : {targetDir}{Path.DirectorySeparatorChar}{projectName}.sln");
+    }
+
+    // Library/ (scripts compilés par l'éditeur) et Build/ (jeu exporté) sont générés : on ne les versionne pas
+    static void WriteGitIgnore(string targetDir, Action<string> log)
+    {
+        File.WriteAllText(Path.Combine(targetDir, ".gitignore"), "Library/\nBuild/\nbin/\nobj/\n.vs/\n*.user\n");
+        log("[ProjectScaffolder] File '.gitignore' written.");
+    }
+
+    // Disposition de fenêtres par défaut : l'éditeur l'enregistre ensuite à la racine du projet
+    static void WriteImGui(string templatesDir, string targetDir, Action<string> log)
+    {
+        string source = Path.Combine(templatesDir, "imgui.ini");
+        string destination = Path.Combine(targetDir, "imgui.ini");
+
+        if (File.Exists(source))
+        {
+            File.Copy(source, destination, overwrite: true);
+            log($"[ProjectScaffolder] File 'imgui.ini' written : {destination}");
+        }
+        else
+        {
+            log($"[ProjectScaffolder] WARNING : imgui.ini not found in {templatesDir}");
+        }
+    }
+
+    static void WritePackages(string templatesDir, string targetDir, Action<string> log)
+    {
+        string source = Path.Combine(templatesDir, "Packages");
+        string destination = Path.Combine(targetDir, "Packages");
+
+        // Le dossier existe toujours dans le projet, même si la source est absente
+        Directory.CreateDirectory(destination);
+
+        if (!Directory.Exists(source))
+        {
+            log($"[ProjectScaffolder] WARNING : Packages folder not found : {source}");
+            return;
+        }
+
+        CopyDirectory(source, destination);
+        log($"[ProjectScaffolder] Packages folder copied : {destination}");
+    }
+
+    static void CopyDirectory(string source, string destination)
+    {
+        Directory.CreateDirectory(destination);
+
+        foreach (var file in Directory.GetFiles(source))
+            File.Copy(file, Path.Combine(destination, Path.GetFileName(file)), overwrite: true);
+
+        foreach (var dir in Directory.GetDirectories(source))
+            CopyDirectory(dir, Path.Combine(destination, Path.GetFileName(dir)));
     }
 
     // Resolve the engine binaries from Release when available (the normal
@@ -102,367 +241,6 @@ public static class ProjectScaffolder
         return score;
     }
 
-    // ---------------------------------------------------------------
-    // 1. Structure Assets
-    // ---------------------------------------------------------------
-
-    static void CreateAssetsStructure(string targetDir, Action<string> log)
-    {
-        string[] dirs = { Path.Combine("bin", "Release", "net10.0") };
-
-        foreach (var dir in dirs)
-        {
-            Directory.CreateDirectory(Path.Combine(targetDir, dir));
-            log($"[ProjectScaffolder] Created : {dir} in {targetDir}");
-        }
-    }
-
-    // ---------------------------------------------------------------
-    // 2. Program.cs minimal
-    // ---------------------------------------------------------------
-
-    static void WriteProgramCs(string targetDir, string projectName, Action<string> log)
-    {
-        string content =
-$@"using KoreEngine;
-
-class Program
-{{
-    static void Main()
-    {{
-        new EditorWindow(""{projectName}"", 1280, 720).Run();
-    }}
-}}
-";
-        File.WriteAllText(Path.Combine(targetDir, "Program.cs"), content);
-        log($"[ProjectScaffolder] File \'Program.cs\' written : {targetDir}{Path.DirectorySeparatorChar}Program.cs");
-    }
-
-    // ---------------------------------------------------------------
-    // 3. .csproj du jeu — référence UNIQUEMENT la dll compilée du
-    //    moteur, jamais son code source.
-    // ---------------------------------------------------------------
-
-    static void WriteCsproj(string targetDir, string projectName, string runtimeDll, string editorDll, Action<string> log)
-    {
-        string runtimeBinDir = Path.GetDirectoryName(runtimeDll)!;
-        string editorBinDir = Path.GetDirectoryName(editorDll)!;
-
-        string rid = CurrentNativeRid()
-            ?? throw new PlatformNotSupportedException("Plateforme/RID not supported for the generated project.");
-
-        string content =
-    $@"<Project Sdk=""Microsoft.NET.Sdk"">
-
-    <PropertyGroup>
-        <OutputType>WinExe</OutputType>
-        <TargetFramework>net10.0</TargetFramework>
-        <RuntimeIdentifier>{rid}</RuntimeIdentifier>
-        <SelfContained>true</SelfContained>
-        <UseAppHost>true</UseAppHost>
-        <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
-        <ImplicitUsings>enable</ImplicitUsings>
-        <Nullable>enable</Nullable>
-        <RootNamespace>{projectName}</RootNamespace>
-        <AssemblyName>{projectName}</AssemblyName>
-        <ApplicationIcon Condition=""'$(OS)' == 'Windows_NT'"">{targetDir}/icon.ico</ApplicationIcon>
-        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    </PropertyGroup>
-
-    <ItemGroup>
-        <PackageReference Include=""ImGui.NET"" Version=""1.91.6.1"" />
-        <PackageReference Include=""Microsoft.CodeAnalysis.CSharp"" Version=""5.9.0"" />
-        <PackageReference Include=""SDL3-CS"" Version=""3.4.20"" />
-    </ItemGroup>
-
-{SdlPackages.PlatformItemGroups(includeShadercross: true)}
-
-    <ItemGroup>
-        <Compile Remove=""Assets/**/*.cs"" />
-        <Compile Remove=""Player/**/*.cs"" />
-    </ItemGroup>
-
-    <ItemGroup>
-        <Reference Include=""KoreEngine.Core"">
-            <HintPath>bin/Release/net10.0/KoreEngine.Core.dll</HintPath>
-            <Private>True</Private>
-        </Reference>
-        <Reference Include=""KoreEngine.Editor"">
-            <HintPath>bin/Release/net10.0/KoreEngine.Editor.dll</HintPath>
-            <Private>True</Private>
-        </Reference>
-    </ItemGroup>
-
-</Project>
-";
-        File.WriteAllText(Path.Combine(targetDir, $"{projectName}.csproj"), content);
-        log($"[ProjectScaffolder] File \'.csproj\' written : {targetDir}{Path.DirectorySeparatorChar}{projectName}.csproj");
-    }
-
-    // ---------------------------------------------------------------
-    // 4. Scripts.csproj — même référence dll, pour l'édition des
-    //    scripts avec IntelliSense, isolé du build réel.
-    // ---------------------------------------------------------------
-
-    static void WriteScriptsCsproj(string targetDir, string projectName, string runtimeDll, Action<string> log)
-    {
-        string content =
-$@"<Project Sdk=""Microsoft.NET.Sdk"">
-
-	<PropertyGroup>
-		<OutputType>Library</OutputType>
-		<TargetFramework>net10.0</TargetFramework>
-		<ImplicitUsings>enable</ImplicitUsings>
-		<Nullable>disable</Nullable>
-		<AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-		<EnableDefaultCompileItems>false</EnableDefaultCompileItems>
-	</PropertyGroup>
-
-	<ItemGroup>
-		<Compile Include=""Assets/**/*.cs"" />
-	</ItemGroup>
-
-    <PropertyGroup>
-        <DefineConstants>$(DefineConstants);KORE_ENGINE_EDITOR</DefineConstants>
-    </PropertyGroup>
-
-	<ItemGroup>
-		<PackageReference Include=""SDL3-CS"" Version=""3.4.20"" />
-	</ItemGroup>
-
-	<ItemGroup>
-		<Reference Include=""KoreEngine.Core"">
-			<HintPath>bin/Release/net10.0/KoreEngine.Core.dll</HintPath>
-			<Private>False</Private>
-		</Reference>
-	</ItemGroup>
-</Project>
-";
-        File.WriteAllText(Path.Combine(targetDir, $"{projectName}.Scripts.csproj"), content);
-        log($"[ProjectScaffolder] File \'Scripts.csproj\' written : {targetDir}{Path.DirectorySeparatorChar}{projectName}.Scripts.csproj");
-    }
-
-    // ---------------------------------------------------------------
-    // 5. Solution unique : contient le jeu ET les scripts, aucun des
-    //    deux ne référence le code source du moteur.
-    // ---------------------------------------------------------------
-
-    static void WriteSln(string targetDir, string projectName, Action<string> log)
-    {
-        string scriptsGuid = Guid.NewGuid().ToString("B").ToUpper();
-        string typeGuid = "{9A19103F-16F7-4668-BE54-9A1E7A4F7556}";
-
-        string content = $@"Microsoft Visual Studio Solution File, Format Version 12.00
-# Visual Studio Version 17
-VisualStudioVersion = 17.0.31903.59
-MinimumVisualStudioVersion = 10.0.40219.1
-Project(""{typeGuid}"") = ""{projectName}.Scripts"", ""{projectName}.Scripts.csproj"", ""{scriptsGuid}""
-EndProject
-Global
-	GlobalSection(SolutionConfigurationPlatforms) = preSolution
-		Release|Any CPU = Release|Any CPU
-	EndGlobalSection
-	GlobalSection(ProjectConfigurationPlatforms) = postSolution
-		{scriptsGuid}.Release|Any CPU.ActiveCfg = Release|Any CPU
-		{scriptsGuid}.Release|Any CPU.Build.0 = Release|Any CPU
-	EndGlobalSection
-	GlobalSection(SolutionProperties) = preSolution
-		HideSolutionNode = FALSE
-	EndGlobalSection
-EndGlobal";
-
-        File.WriteAllText(Path.Combine(targetDir, $"{projectName}.sln"), content);
-        log($"[ProjectScaffolder] File '.sln' written : {targetDir}{Path.DirectorySeparatorChar}{projectName}.sln");
-    }
-
-    static void WriteImGui(string engineDir, string targetDir, Action<string> log)
-    {
-        var source = Path.Combine(engineDir, "imgui.ini");
-        var destination = Path.Combine(targetDir, "bin", "Release", "net10.0", "imgui.ini");
-
-        if (File.Exists(destination))
-            File.Delete(destination);
-
-        if (File.Exists(source))
-        {
-            File.Copy(source, destination, overwrite: true);
-            log($"[ProjectScaffolder] File \'imgui.ini\' written : {destination}");
-        }
-        else
-        {
-            log($"[ProjectScaffolder] WARNING : imgui.ini not found in {engineDir}");
-        }
-    }
-
-    static void WriteEditorIcons(string engineDir, string targetDir, Action<string> log)
-    {
-        string source = Path.Combine(engineDir, "KoreEngine.Editor", "Icons");
-        string destination = Path.Combine(targetDir, "bin", "Release", "net10.0", "Editor", "Icons");
-
-        if (!Directory.Exists(source))
-        {
-            log($"[ProjectScaffolder] WARNING : Icons folder not found : {source}");
-            return;
-        }
-
-        Directory.CreateDirectory(destination);
-
-        foreach (var file in Directory.GetFiles(source))
-        {
-            string destFile = Path.Combine(destination, Path.GetFileName(file));
-            File.Copy(file, destFile, overwrite: true);
-        }
-
-        log($"[ProjectScaffolder] Editor icons copied : {destination}");
-    }
-
-    static void WritePackages(string engineDir, string targetDir, Action<string> log)
-    {
-        string source = Path.Combine(engineDir, "Packages");
-        string destination = Path.Combine(targetDir, "Packages");
-
-        // Le dossier existe toujours dans le projet, même si la source est absente
-        Directory.CreateDirectory(destination);
-
-        if (!Directory.Exists(source))
-        {
-            log($"[ProjectScaffolder] WARNING : Packages folder not found : {source}");
-            return;
-        }
-
-        // Réutilise le helper existant (copie récursive, sans fichier à ignorer)
-        CopyDirectoryRecursive(source, destination, Array.Empty<string>(), log);
-        log($"[ProjectScaffolder] Packages folder copied : {destination}");
-    }
-
-    /// <summary>
-    /// Recopie les dépendances du moteur (bin/Release/net10.0 si disponible,
-    /// sinon bin/Release/net10.0) du projet principal
-    /// ET de Player/, s'il existe) sans rien recréer d'autre — utile quand le
-    /// moteur a gagné une nouvelle dépendance (ex: Microsoft.CodeAnalysis.CSharp
-    /// ajoutée à KoreEngine.Runtime) après la création du projet : la copie
-    /// figée à la création ne se met jamais à jour toute seule.
-    ///
-    /// Prérequis : KoreEngine.Runtime/Editor doivent déjà avoir été recompilés
-    /// avec la nouvelle dépendance AVANT d'appeler ceci — sinon il n'y a
-    /// simplement rien à copier.
-    /// </summary>
-    public static void RefreshDependencies(string engineDir, string projectPath, string projectName, Action<string>? onLog = null)
-    {
-        void Log(string msg) => onLog?.Invoke(msg);
-
-        CopyEngineDependencies(engineDir, Path.Combine(projectPath, "bin", "Release", "net10.0"),
-            new[] { "KoreEngine.Core", "KoreEngine.Editor" }, Log);
-
-        string playerBin = Path.Combine(projectPath, "Player", "bin", "Release", "net10.0");
-        if (Directory.Exists(Path.Combine(projectPath, "Player")))
-            CopyEngineDependencies(engineDir, playerBin, new[] { "KoreEngine.Core" }, Log);
-        else
-            Log("[ProjectScaffolder] No Player folder found (project created before the player build) — ignored.");
-
-        Log("[ProjectScaffolder] Dependances refreshed.");
-    }
-
-    // ---------------------------------------------------------------
-    // Copie les dépendances runtime du moteur (ImGui.NET.dll, binaires
-    // natifs SDL3, Microsoft.CodeAnalysis.CSharp.dll, etc.) vers le dossier
-    // de sortie d'un projet. Nécessaire car une référence binaire simple
-    // (<Reference><HintPath>) ne copie que KoreEngine.dll elle-même, jamais
-    // ses propres dépendances — contrairement à ProjectReference/
-    // PackageReference qui les résolvent transitivement via NuGet.
-    //
-    // sourceProjects contrôle QUELS dossiers de sortie du moteur copier :
-    // juste Runtime pour le Player (headless, pas d'ImGui), Runtime+Editor
-    // pour le jeu éditeur (a besoin d'ImGui.NET etc.).
-    // ---------------------------------------------------------------
-
-    public static void CopyEngineDependencies(string engineDir, string destination, string[] sourceProjects, Action<string> log)
-    {
-        Directory.CreateDirectory(destination);
-
-        // The generated project references the engine DLLs from its own
-        // bin/Release/net10.0 directory, so those DLLs MUST be copied here.
-        // Only Release symbols are optional. Never skip the engine assemblies.
-        var skip = new[]
-        {
-            "KoreEngine.Core.pdb",
-            "KoreEngine.Editor.pdb"
-        };
-
-        foreach (var project in sourceProjects)
-        {
-            string source = ResolveEngineOutputDir(engineDir, project);
-
-            if (!Directory.Exists(source))
-            {
-                log($"[ProjectScaffolder] WARNING : Output folder not found : {source}");
-                continue;
-            }
-
-            // Copie récursive de tous les fichiers ET sous-dossiers (notamment /runtimes)
-            CopyDirectoryRecursive(source, destination, skip, log);
-
-            CopyNativesToRoot(source, destination, log);
-        }
-
-        log($"[ProjectScaffolder] Dependances copied : {destination}");
-    }
-
-    /// <summary>
-    /// Copie aussi les binaires natifs de l'OS courant (runtimes/{rid}/native/*) à la RACINE
-    /// du dossier de sortie. Dans le moteur, SDL3.dll n'existe que dans runtimes/win-x64/native :
-    /// il n'est trouvé que si le deps.json du projet le déclare, ce qui n'est pas fiable
-    /// (DllNotFoundException 'SDL3' au démarrage de l'éditeur). À la racine, à côté de l'exe,
-    /// il est toujours trouvé.
-    /// </summary>
-    static void CopyNativesToRoot(string engineOutputDir, string destination, Action<string> log)
-    {
-        string? rid = CurrentNativeRid();
-        if (rid == null) return;
-
-        // Published .NET applications may put native assets either under
-        // runtimes/<rid>/native or directly beside the executable. Search
-        // both layouts instead of assuming one particular SDK output shape.
-        var nativeFiles = new List<string>();
-
-        string nativeDir = Path.Combine(engineOutputDir, "runtimes", rid, "native");
-        if (Directory.Exists(nativeDir))
-            nativeFiles.AddRange(Directory.GetFiles(nativeDir, "*", SearchOption.AllDirectories));
-
-        foreach (var file in Directory.GetFiles(engineOutputDir, "*", SearchOption.AllDirectories))
-        {
-            string name = Path.GetFileName(file);
-            if (OperatingSystem.IsLinux() && name.EndsWith(".so", StringComparison.OrdinalIgnoreCase))
-                nativeFiles.Add(file);
-            else if (OperatingSystem.IsWindows() && name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
-                nativeFiles.Add(file);
-            else if (OperatingSystem.IsMacOS() &&
-                     (name.EndsWith(".dylib", StringComparison.OrdinalIgnoreCase) ||
-                      name.EndsWith(".so", StringComparison.OrdinalIgnoreCase)))
-                nativeFiles.Add(file);
-        }
-
-        nativeFiles = nativeFiles.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-
-        if (nativeFiles.Count == 0)
-        {
-            log($"[ProjectScaffolder] WARNING : No native binairies found for {rid} in {engineOutputDir}");
-            return;
-        }
-
-        foreach (var file in nativeFiles)
-        {
-            try
-            {
-                File.Copy(file, Path.Combine(destination, Path.GetFileName(file)), overwrite: true);
-            }
-            catch (IOException ex)
-            {
-                log($"[ProjectScaffolder] Native not copied ({Path.GetFileName(file)}) : {ex.Message}");
-            }
-        }
-    }
-
     static string? CurrentNativeRid()
     {
         string arch = RuntimeInformation.ProcessArchitecture switch
@@ -477,120 +255,5 @@ EndGlobal";
         if (OperatingSystem.IsLinux()) return $"linux-{arch}";
         if (OperatingSystem.IsMacOS()) return $"osx-{arch}";
         return null;
-    }
-
-    private static void CopyDirectoryRecursive(string sourceDir, string destinationDir, string[] skipFiles, Action<string> log)
-    {
-        Directory.CreateDirectory(destinationDir);
-
-        foreach (var file in Directory.GetFiles(sourceDir))
-        {
-            string fileName = Path.GetFileName(file);
-            if (skipFiles.Contains(fileName, StringComparer.OrdinalIgnoreCase)) continue;
-
-            string destFile = Path.Combine(destinationDir, fileName);
-            File.Copy(file, destFile, overwrite: true);
-        }
-
-        foreach (var subDir in Directory.GetDirectories(sourceDir))
-        {
-            string dirName = Path.GetFileName(subDir);
-            string destSubDir = Path.Combine(destinationDir, dirName);
-            CopyDirectoryRecursive(subDir, destSubDir, Array.Empty<string>(), log);
-        }
-    }
-
-    // ---------------------------------------------------------------
-    // Projet "Player" : build headless (GameLoop, pas d'ImGui/Editor) pour
-    // un jeu buildé/distribuable — Player/{projectName}.Player.csproj, dans
-    // un sous-dossier pour que le glob par défaut du .csproj principal ne
-    // ramasse pas son Program.cs (et vice-versa).
-    // ---------------------------------------------------------------
-
-    static void WritePlayerProject(string projectPath, string projectName, string runtimeDll, string engineDir, Action<string> log)
-    {
-        string playerDir = Path.Combine(projectPath, "Player");
-        Directory.CreateDirectory(playerDir);
-
-        string programContent =
-$@"using System;
-using System.IO;
-using System.Reflection;
-using System.Linq;
-using KoreEngine;
-
-class Program
-{{
-    static void Main()
-    {{
-        SceneManager.ScanAndRegisterScenes();
-        ProjectSettings.Load();
-
-        string? startupScene = ProjectSettings.StartupScene;
-        string? firstScene = SceneManager.SceneFiles().FirstOrDefault();
-
-        var loop = new GameLoop(""{projectName}"", 1280, 720);
-
-        if (startupScene != null)
-            SceneManager.LoadScene(startupScene);
-        else if (firstScene != null)
-            SceneManager.LoadSceneFromFile(firstScene);
-        else
-            throw new Exception(""No scenes found in Assets — impossible to start."");
-
-        AudioManager.Init();
-        loop.Run();
-
-        AudioManager.Quit();
-    }}
-}}
-";
-        File.WriteAllText(Path.Combine(playerDir, "Program.cs"), programContent);
-        log($"[ProjectScaffolder] File \'Program.cs\' (Player) written : {playerDir}{Path.DirectorySeparatorChar}Program.cs");
-
-        string rid = CurrentNativeRid()
-            ?? throw new PlatformNotSupportedException("Plateform/RID not supported for the generated Player.");
-
-        string csprojContent =
-$@"<Project Sdk=""Microsoft.NET.Sdk"">
-
-    <PropertyGroup>
-        <OutputType>WinExe</OutputType>
-        <TargetFramework>net10.0</TargetFramework>
-        <RuntimeIdentifier>{rid}</RuntimeIdentifier>
-        <SelfContained>true</SelfContained>
-        <UseAppHost>true</UseAppHost>
-        <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
-        <ImplicitUsings>enable</ImplicitUsings>
-        <Nullable>enable</Nullable>
-        <RootNamespace>{projectName}.Player</RootNamespace>
-        <AssemblyName>{projectName}</AssemblyName>
-        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    </PropertyGroup>
-
-    <ItemGroup>
-        <PackageReference Include=""SDL3-CS"" Version=""3.4.20"" />
-    </ItemGroup>
-
-    <ItemGroup>
-        <Compile Include=""../Assets/**/*.cs"" LinkBase=""Assets"" />
-        <Compile Include=""../Packages/**/*.cs"" LinkBase=""Packages"" />
-    </ItemGroup>
-
-{SdlPackages.PlatformItemGroups(includeShadercross: true)}
-
-    <ItemGroup>
-        <Reference Include=""KoreEngine.Core"">
-            <HintPath>bin/Release/net10.0/KoreEngine.Core.dll</HintPath>
-            <Private>True</Private>
-        </Reference>
-    </ItemGroup>
-</Project>
-";
-        File.WriteAllText(Path.Combine(playerDir, $"{projectName}.Player.csproj"), csprojContent);
-        log($"[ProjectScaffolder] File \'.csproj\' (Player) written : {playerDir}{Path.DirectorySeparatorChar}{projectName}.Player.csproj");
-
-        CopyEngineDependencies(engineDir, Path.Combine(playerDir, "bin", "Release", "net10.0"),
-            new[] { "KoreEngine.Core" }, log);
     }
 }

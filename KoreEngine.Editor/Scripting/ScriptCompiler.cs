@@ -35,8 +35,12 @@ public static class ScriptCompiler
 
     public static Assembly? LoadedAssembly { get; private set; }
 
-    static readonly string OutputDll = Path.Combine(Directory.GetCurrentDirectory(), "Scripts.dll");
-    static readonly CSharpParseOptions ParseOptions = new(preprocessorSymbols: new[] { "KORE_ENGINE_EDITOR" });
+    // Les scripts compilés par l'éditeur vivent dans le projet ouvert (voir ProjectContext)
+    static string OutputDll => Path.Combine(ProjectContext.LibraryDirectory, "Scripts.dll");
+
+    // Dans l'éditeur le symbole KORE_ENGINE_EDITOR est défini, pas dans le jeu exporté
+    static readonly CSharpParseOptions EditorParseOptions = new(preprocessorSymbols: new[] { "KORE_ENGINE_EDITOR" });
+    static readonly CSharpParseOptions PlayerParseOptions = new();
 
     /// <summary>
     /// Compile tous les fichiers .cs trouvés dans les dossiers surveillés.
@@ -68,30 +72,7 @@ public static class ScriptCompiler
                 }
 
                 // 2. Préparer la compilation Roslyn
-                var syntaxTrees = sourceFiles.Select(f =>
-                {
-                    using var stream = File.OpenRead(f);
-                    var sourceText = SourceText.From(stream, Encoding.Default);
-                    return CSharpSyntaxTree.ParseText(sourceText, ParseOptions, path: f);
-                }).ToList();
-
-                var references = AppDomain.CurrentDomain.GetAssemblies()
-                    .Where(a => !a.IsDynamic && !string.IsNullOrEmpty(a.Location))
-                    .Select(a => MetadataReference.CreateFromFile(a.Location))
-                    .Cast<MetadataReference>()
-                    .ToList();
-
-                var options = new CSharpCompilationOptions(
-                    OutputKind.DynamicallyLinkedLibrary,
-                    optimizationLevel: OptimizationLevel.Release,
-                    allowUnsafe: true,
-                    nullableContextOptions: NullableContextOptions.Disable);
-
-                var compilation = CSharpCompilation.Create(
-                    "Scripts",
-                    syntaxTrees,
-                    references,
-                    options);
+                var compilation = CreateCompilation(sourceFiles, forPlayer: false);
 
                 using (var ms = new MemoryStream())
                 using (var pdbStream = new MemoryStream())
@@ -127,6 +108,7 @@ public static class ScriptCompiler
                     ms.Seek(0, SeekOrigin.Begin);
                     pdbStream.Seek(0, SeekOrigin.Begin);
 
+                    Directory.CreateDirectory(ProjectContext.LibraryDirectory);
                     using (var fs = File.Create(OutputDll))
                         ms.CopyTo(fs);
 
@@ -189,7 +171,8 @@ public static class ScriptCompiler
         }
 
         // Supprime le .dll de scripts compilé pour éviter les conflits à la prochaine compilation
-        File.Delete(OutputDll);
+        if (File.Exists(OutputDll))
+            File.Delete(OutputDll);
     }
 
     public static void RaiseCompileSuccess()
@@ -200,5 +183,81 @@ public static class ScriptCompiler
     public static void RaiseCompileError()
     {
         OnCompileError?.Invoke();
+    }
+
+    // ---------------------------------------------------------------
+    // Compilation partagée entre l'éditeur (hot reload) et l'export (Player)
+    // ---------------------------------------------------------------
+
+    static CSharpCompilation CreateCompilation(IEnumerable<string> sourceFiles, bool forPlayer)
+    {
+        var parseOptions = forPlayer ? PlayerParseOptions : EditorParseOptions;
+
+        var syntaxTrees = sourceFiles.Select(f =>
+        {
+            using var stream = File.OpenRead(f);
+            var sourceText = SourceText.From(stream, Encoding.Default);
+            return CSharpSyntaxTree.ParseText(sourceText, parseOptions, path: f);
+        }).ToList();
+
+        // Références = assemblies chargés. Pour le jeu on écarte ceux de l'éditeur : un script qui s'en
+        // servirait compilerait mais planterait dans le Player, qui ne les contient pas.
+        var references = AppDomain.CurrentDomain.GetAssemblies()
+            .Where(a => !a.IsDynamic && !string.IsNullOrEmpty(a.Location))
+            .Where(a => !forPlayer || !IsEditorOnlyAssembly(a))
+            .Select(a => MetadataReference.CreateFromFile(a.Location))
+            .Cast<MetadataReference>()
+            .ToList();
+
+        var options = new CSharpCompilationOptions(
+            OutputKind.DynamicallyLinkedLibrary,
+            optimizationLevel: OptimizationLevel.Release,
+            allowUnsafe: true,
+            nullableContextOptions: NullableContextOptions.Disable);
+
+        return CSharpCompilation.Create("Scripts", syntaxTrees, references, options);
+    }
+
+    static bool IsEditorOnlyAssembly(Assembly assembly)
+    {
+        string name = assembly.GetName().Name ?? "";
+        return name.StartsWith("KoreEngine.Editor", StringComparison.Ordinal)
+            || name.StartsWith("ImGui", StringComparison.Ordinal)
+            || name.StartsWith("Microsoft.CodeAnalysis", StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Compile les scripts du jeu en <paramref name="outputDll"/> pour le Player : synchrone, sans le symbole
+    /// KORE_ENGINE_EDITOR et sans référence à l'éditeur. Retourne true sans rien écrire s'il n'y a aucun script.
+    /// </summary>
+    public static bool CompileForPlayer(IEnumerable<string> sourceDirs, string outputDll, out string errors)
+    {
+        errors = "";
+
+        var sourceFiles = sourceDirs
+            .Where(Directory.Exists)
+            .SelectMany(dir => Directory.GetFiles(dir, "*.cs", SearchOption.AllDirectories))
+            .ToList();
+
+        if (sourceFiles.Count == 0) return true;
+
+        var compilation = CreateCompilation(sourceFiles, forPlayer: true);
+
+        using var dll = new MemoryStream();
+        using var pdb = new MemoryStream();
+        var result = compilation.Emit(dll, pdbStream: pdb);
+
+        if (!result.Success)
+        {
+            errors = string.Join("\n", result.Diagnostics
+                .Where(d => d.IsWarningAsError || d.Severity == DiagnosticSeverity.Error)
+                .Select(d => d.ToString()));
+            return false;
+        }
+
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outputDll))!);
+        File.WriteAllBytes(outputDll, dll.ToArray());
+        File.WriteAllBytes(Path.ChangeExtension(outputDll, ".pdb"), pdb.ToArray());
+        return true;
     }
 }

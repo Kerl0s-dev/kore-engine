@@ -1,17 +1,24 @@
-using System.Diagnostics;
+﻿using System.Text;
 
 namespace KoreEngine;
 
 /// <summary>
-/// "Build" déclenché depuis l'éditeur :
-/// Publie le projet Player en Release self-contained pour le RID de la machine (win-x64 ou linux-x64),
-/// puis copie le dossier Assets/ à côté de l'exécutable.
+/// "Build" déclenché depuis l'éditeur, sans SDK .NET :
+///   1. copie le Player précompilé fourni en amont dans Build/ et renomme l'exécutable au nom du jeu ;
+///   2. compile les scripts du projet avec Roslyn en Scripts.dll, sans le symbole KORE_ENGINE_EDITOR ;
+///   3. copie Assets/ et Packages/ (sans les sources .cs) ;
+///   4. écrit Game.cfg (nom et taille de fenêtre) lu par le Player au démarrage.
 /// </summary>
 public static class BuildService
 {
     public static bool IsBuilding { get; private set; }
 
-    public static void Build(string projectPath, string projectName, Action<string> onLogLine, Action<bool> onFinished)
+    public static void Build(
+        string projectPath,
+        string projectName,
+        PlayerSource? playerSource,
+        Action<string> onLogLine,
+        Action<bool> onFinished)
     {
         if (IsBuilding)
         {
@@ -19,165 +26,154 @@ public static class BuildService
             return;
         }
 
-        if (string.IsNullOrWhiteSpace(projectPath) || string.IsNullOrWhiteSpace(projectName))
-        {
-            onLogLine("[BuildService] Chemin ou nom de projet invalide.");
-            onFinished(false);
-            return;
-        }
-
-        string resolvedRoot = Path.GetFullPath(projectPath);
-
-        string playerDir = Path.Combine(resolvedRoot, "Player");
-        string playerCsproj = Path.Combine(playerDir, $"{projectName}.Player.csproj");
-        string outputDir = Path.Combine(resolvedRoot, "Build");
-
-        if (!File.Exists(playerCsproj))
-        {
-            onLogLine($"[BuildService] Projet Player introuvable : {playerCsproj}");
-            onLogLine("[BuildService] (Recrée le projet depuis le Hub pour bénéficier du build joueur.)");
-            onFinished(false);
-            return;
-        }
-
-        string rid = CurrentRid();
-
-        string args = string.Join(" ", new[]
-        {
-            "publish",
-            $"\"{playerCsproj}\"",
-            "-c Release",
-            $"-r {rid}",
-            "--self-contained true",
-            $"-o \"{outputDir}\""
-        });
-
         IsBuilding = true;
-        onLogLine($"> dotnet {args}");
 
-        var psi = new ProcessStartInfo
+        Task.Run(() =>
         {
-            FileName = "dotnet",
-            Arguments = args,
-            WorkingDirectory = playerDir,
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            CreateNoWindow = true
-        };
+            bool success = false;
 
-        var proc = new Process { StartInfo = psi, EnableRaisingEvents = true };
-
-        DataReceivedEventHandler outHandler = (_, e) => { if (e.Data != null) onLogLine(e.Data); };
-        DataReceivedEventHandler errHandler = (_, e) => { if (e.Data != null) onLogLine(e.Data); };
-
-        proc.OutputDataReceived += outHandler;
-        proc.ErrorDataReceived += errHandler;
-
-        proc.Exited += (_, _) =>
-        {
             try
             {
-                bool success = proc.ExitCode == 0;
-
-                if (success)
-                {
-                    CopyAssets(resolvedRoot, outputDir, onLogLine);
-                    onLogLine($"[BuildService] Build terminé avec succès : {outputDir}");
-                }
-                else
-                {
-                    onLogLine($"[BuildService] Le build a échoué avec le code de sortie {proc.ExitCode}.");
-                }
-
-                onFinished(success);
+                success = BuildCore(projectPath, projectName, playerSource, onLogLine);
+            }
+            catch (Exception ex)
+            {
+                onLogLine($"[BuildService] Erreur : {ex.Message}");
             }
             finally
             {
-                proc.OutputDataReceived -= outHandler;
-                proc.ErrorDataReceived -= errHandler;
                 IsBuilding = false;
-                proc.Dispose();
             }
-        };
 
-        try
-        {
-            proc.Start();
-            proc.BeginOutputReadLine();
-            proc.BeginErrorReadLine();
-        }
-        catch (Exception ex)
-        {
-            proc.OutputDataReceived -= outHandler;
-            proc.ErrorDataReceived -= errHandler;
-            proc.Dispose();
-            onLogLine($"[BuildService] Impossible de lancer dotnet publish : {ex.Message}");
-            IsBuilding = false;
-            onFinished(false);
-        }
+            onFinished(success);
+        });
     }
 
-    private static string CurrentRid()
+    static bool BuildCore(string projectPath, string projectName, PlayerSource? playerSource, Action<string> log)
     {
-        string arch = System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture switch
+        if (playerSource is null || !playerSource.IsValid())
         {
-            System.Runtime.InteropServices.Architecture.X64 => "x64",
-            System.Runtime.InteropServices.Architecture.Arm64 => "arm64",
-            _ => throw new PlatformNotSupportedException("Architecture non supportée pour le build.")
-        };
+            log("[BuildService] Source du Player invalide ou non résolue.");
+            log("[BuildService] Résolvez le Player en amont via EnginePaths.ResolvePlayerSource() ou compilez KoreEngine.Player.");
+            return false;
+        }
 
-        if (OperatingSystem.IsWindows()) return $"win-{arch}";
-        if (OperatingSystem.IsLinux()) return $"linux-{arch}";
+        string outputDir = Path.Combine(projectPath, "Build");
+        string gameName = ToFileName(projectName);
 
-        throw new PlatformNotSupportedException(
-            "KoreEngine ne fournit actuellement des binaires natifs que pour Windows et Linux.");
-    }
+        log($"[BuildService] Player : {playerSource.PlayerDirectory}");
 
-    private static void CopyAssets(string projectPath, string outputDir, Action<string> onLogLine)
-    {
+        // 1. Player
+        CleanDirectory(outputDir, log);
+        CopyDirectory(playerSource.PlayerDirectory, outputDir, skipSources: false);
+        InstallExecutable(outputDir, playerSource.ExecutablePath, gameName);
+        log($"[BuildService] Player copié, exécutable : {gameName}");
+
+        // 2. Scripts
+        string[] scriptDirs = [Path.Combine(projectPath, "Assets"), Path.Combine(projectPath, "Packages")];
+        string scriptsDll = Path.Combine(outputDir, "Scripts.dll");
+
+        if (!ScriptCompiler.CompileForPlayer(scriptDirs, scriptsDll, out string errors))
+        {
+            log("[BuildService] Échec de la compilation des scripts :");
+            foreach (var line in errors.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+                log(line.TrimEnd());
+            return false;
+        }
+
+        if (File.Exists(scriptsDll)) log("[BuildService] Scripts compilés : Scripts.dll");
+        else log("[BuildService] Aucun script dans le projet.");
+
+        // 3. Contenu
         foreach (var folder in new[] { "Assets", "Packages" })
-            CopyContentFolder(projectPath, outputDir, folder, onLogLine);
+            CopyContentFolder(projectPath, outputDir, folder, log);
+
+        // 4. Réglages du jeu
+        File.WriteAllText(Path.Combine(outputDir, "Game.cfg"),
+            $"Name: {projectName}\nWidth: 1280\nHeight: 720\n", new UTF8Encoding(false));
+
+        log($"[BuildService] Build terminé avec succès : {outputDir}");
+        return true;
     }
 
-    private static void CopyContentFolder(string projectPath, string outputDir, string folder, Action<string> onLogLine)
+    // Renomme l'exécutable du Player copié dans Build/ au nom du jeu.
+    static void InstallExecutable(string outputDir, string sourceExecutablePath, string gameName)
+    {
+        string copiedExecutable = Path.Combine(outputDir, Path.GetFileName(sourceExecutablePath));
+        string target = Path.Combine(outputDir, OperatingSystem.IsWindows() ? gameName + ".exe" : gameName);
+
+        if (!File.Exists(copiedExecutable))
+            throw new FileNotFoundException("Exécutable du Player introuvable après copie.", copiedExecutable);
+
+        if (File.Exists(target)) File.Delete(target);
+        File.Move(copiedExecutable, target);
+
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(target,
+                UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
+                UnixFileMode.GroupRead | UnixFileMode.GroupExecute |
+                UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+        }
+    }
+
+    static string ToFileName(string name)
+    {
+        var invalid = Path.GetInvalidFileNameChars();
+        string clean = new(name.Select(c => invalid.Contains(c) ? '_' : c).ToArray());
+        return string.IsNullOrWhiteSpace(clean) ? "Game" : clean.Trim();
+    }
+
+    static void CleanDirectory(string directory, Action<string> log)
+    {
+        if (!Directory.Exists(directory))
+        {
+            Directory.CreateDirectory(directory);
+            return;
+        }
+
+        foreach (var entry in Directory.GetFileSystemEntries(directory))
+        {
+            try
+            {
+                if (Directory.Exists(entry)) Directory.Delete(entry, true);
+                else File.Delete(entry);
+            }
+            catch (Exception ex)
+            {
+                log($"[BuildService] Avertissement : impossible de supprimer {Path.GetFileName(entry)} ({ex.Message}). Le jeu est peut-être encore lancé ?");
+            }
+        }
+    }
+
+    static void CopyContentFolder(string projectPath, string outputDir, string folder, Action<string> log)
     {
         string source = Path.Combine(projectPath, folder);
         string dest = Path.Combine(outputDir, folder);
 
         if (!Directory.Exists(source))
         {
-            onLogLine($"[BuildService] Aucun dossier {folder}/ trouvé — rien à copier.");
+            log($"[BuildService] Aucun dossier {folder}/ trouvé : rien à copier.");
             return;
         }
 
-        // Nettoyage de l'ancienne copie (supprime les fichiers obsolètes)
-        if (Directory.Exists(dest))
-        {
-            try { Directory.Delete(dest, true); }
-            catch (Exception ex) { onLogLine($"[BuildService] Avertissement : impossible de nettoyer {dest} : {ex.Message}"); }
-        }
-
-        CopyDirectoryRecursive(source, dest);
-        onLogLine($"[BuildService] {folder} copiés avec succès dans : {dest}");
+        CopyDirectory(source, dest, skipSources: true);
+        log($"[BuildService] {folder} copiés dans : {dest}");
     }
 
-    static void CopyDirectoryRecursive(string source, string dest)
+    static void CopyDirectory(string source, string dest, bool skipSources)
     {
         Directory.CreateDirectory(dest);
 
         foreach (var file in Directory.GetFiles(source))
         {
-            // Ne PAS copier les sources C# dans le jeu compilé !
-            if (Path.GetExtension(file).Equals(".cs", StringComparison.OrdinalIgnoreCase))
+            if (skipSources && Path.GetExtension(file).Equals(".cs", StringComparison.OrdinalIgnoreCase))
                 continue;
 
             File.Copy(file, Path.Combine(dest, Path.GetFileName(file)), overwrite: true);
         }
 
         foreach (var dir in Directory.GetDirectories(source))
-        {
-            CopyDirectoryRecursive(dir, Path.Combine(dest, Path.GetFileName(dir)));
-        }
+            CopyDirectory(dir, Path.Combine(dest, Path.GetFileName(dir)), skipSources);
     }
 }

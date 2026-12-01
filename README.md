@@ -9,7 +9,7 @@ Construit sur **SDL3** (rendu, audio, texte, images), **ImGui.NET** (interface d
 ```text
 KoreEngine.slnx
 ├── Directory.Build.props  # version unique du moteur (appliquée à tous les projets)
-├── KoreEngine.Runtime/    # Cœur du moteur : Components, Core, Engine, Physics, Input, Animation
+├── KoreEngine.Runtime/    # Cœur du moteur : Core, Components, Rendering, Physics, Assets, Scenes, Input, Audio...
 ├── KoreEngine.Editor/     # Éditeur ImGui (panneaux Scene/Game/Hierarchy/Inspector/Project/Console, gizmos, hot-reload)
 ├── KoreEngine.Hub/        # Launcher SDL façon Unity Hub (créer/ouvrir des projets), sans WPF ni ImGui
 └── docs/                  # Documentation détaillée
