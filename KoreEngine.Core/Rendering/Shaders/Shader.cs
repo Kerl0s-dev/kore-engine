@@ -15,8 +15,6 @@ namespace KoreEngine;
 /// </summary>
 public sealed class Shader : IDisposable
 {
-    // SDL3-CS 3.4.10.2 n'expose pas SDL.GPURenderStateCreateInfo (CreateGPURenderState prend un IntPtr) :
-    // on déclare ici la struct, avec la disposition exacte de SDL_GPURenderStateCreateInfo.
     [StructLayout(LayoutKind.Sequential)]
     struct RenderStateCreateInfo
     {
