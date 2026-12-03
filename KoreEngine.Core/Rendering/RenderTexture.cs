@@ -3,38 +3,23 @@
 namespace KoreEngine;
 
 /// <summary>
-/// Render-to-texture pour le viewport éditeur.
-///
-/// REWRITE : BeginRender/EndRender flush désormais le renderer ET réinitialisent
-/// le clip rect avant ET après chaque switch de target. Avant ce fix :
-/// - un clip rect laissé par un draw précédent (ou posé par ImGui via
-///   SetRenderClipRect) pouvait "fuiter" sur la texture suivante,
-/// - un switch de target sans flush préalable pouvait faire atterrir des
-///   commandes encore en attente dans le batch sur la mauvaise cible.
-/// C'était la source des glitches visuels observés au changement de RenderTarget.
+/// Render-to-texture (viewports Scene / Game / UI / aperçu d'animation) sur une GpuTexture.
+/// Texture = GpuTexture.Handle : à passer tel quel à ImGui.Image.
+/// Pendant BeginRender..EndRender, les draws du Renderer ciblent cette texture.
 /// </summary>
 public class RenderTexture
 {
-    private readonly Renderer renderer;
-    public IntPtr Texture { get; private set; }
-    public int Width { get; private set; }
-    public int Height { get; private set; }
+    readonly Renderer renderer;
+    GpuTexture target;
+
+    public IntPtr Texture => target.Handle;
+    public int Width => target.Width;
+    public int Height => target.Height;
 
     public RenderTexture(Renderer renderer, int width, int height)
     {
         this.renderer = renderer;
-        Create(width, height);
-    }
-
-    private void Create(int width, int height)
-    {
-        Width = Math.Max(1, width);
-        Height = Math.Max(1, height);
-
-        Texture = SDL.CreateTexture(renderer.Handle, SDL.PixelFormat.RGBA8888,
-                                     SDL.TextureAccess.Target, Width, Height);
-        SDL.SetTextureBlendMode(Texture, SDL.BlendMode.Blend);
-        SDL.SetTextureScaleMode(Texture, SDL.ScaleMode.Nearest);
+        target = GpuTexture.CreateRenderTarget(renderer.Gpu, Math.Max(1, width), Math.Max(1, height), pixelArt: true);
     }
 
     public void Resize(int width, int height)
@@ -42,37 +27,41 @@ public class RenderTexture
         if (width <= 0 || height <= 0) return;
         if (width == Width && height == Height) return;
 
-        // Une texture ne doit jamais être détruite pendant qu'elle est encore
-        // bound comme render target -> on flush et on débind avant.
-        renderer.Flush();
-        SDL.SetRenderTarget(renderer.Handle, IntPtr.Zero);
-
-        SDL.DestroyTexture(Texture);
-        Create(width, height);
+        renderer.Flush(); // rien ne doit rester en attente vers l'ancienne texture
+        target.Resize(width, height); // l'ancienne est libérée par SDL une fois les frames en vol terminées
     }
 
+    /// <summary>Lie la texture comme cible et l'efface en transparent (composition propre dans ImGui).</summary>
     public void BeginRender()
     {
-        renderer.Flush();             // vide tout ce qui était en attente sur la cible précédente
-        renderer.ResetClipRect();     // évite qu'un clip rect précédent s'applique à cette texture
-        SDL.SetRenderTarget(renderer.Handle, Texture);
-        SDL.SetRenderDrawColor(renderer.Handle, 0, 0, 0, 0);
-        SDL.RenderClear(renderer.Handle); // fond transparent (pas noir opaque) pour composer proprement dans ImGui
+        renderer.CurrentTarget = this; // vide le batch de la cible précédente
+        Clear(new SDL.FColor { R = 0, G = 0, B = 0, A = 0 });
     }
 
+    /// <summary>Envoie les draws en attente vers cette texture, puis revient à l'écran.</summary>
     public void EndRender()
     {
-        renderer.Flush();             // soumet tous les draws faits sur la texture avant de la débinder
-        renderer.ResetClipRect();
-        SDL.SetRenderTarget(renderer.Handle, IntPtr.Zero); // retour à l'écran réel
+        renderer.CurrentTarget = null; // vide le batch vers cette texture avant de changer de cible
+        renderer.RenderScale = 1f;
     }
 
-    public void Destroy()
+    /// <summary>Efface la texture avec une passe de rendu vide.</summary>
+    internal void Clear(SDL.FColor color)
     {
-        if (Texture != IntPtr.Zero)
+        var gpu = renderer.Gpu;
+        if (!gpu.InFrame) return;
+
+        var info = new SDL.GPUColorTargetInfo
         {
-            SDL.DestroyTexture(Texture);
-            Texture = IntPtr.Zero;
-        }
+            Texture = target.Handle,
+            ClearColor = color,
+            LoadOp = SDL.GPULoadOp.Clear,
+            StoreOp = SDL.GPUStoreOp.Store
+        };
+
+        var pass = SDL.BeginGPURenderPass(gpu.CommandBuffer, [info], 1, IntPtr.Zero);
+        SDL.EndGPURenderPass(pass);
     }
+
+    public void Destroy() => target.Dispose();
 }

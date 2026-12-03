@@ -59,7 +59,7 @@ public class GamePanel
             cam.ViewHeight = (int)LogicalH;
 
             float s = LogicalScale;
-            SDL.SetRenderScale(renderer.Handle, s, s);
+            renderer.RenderScale = s;   // échelle logique (1920x1080) -> pixels de la texture
 
             renderer.PostProcess.Render(cam, () =>
             {
@@ -71,7 +71,7 @@ public class GamePanel
             scene.RenderOverlay(renderer);
 
             renderer.Flush();                  // soumettre avec l'échelle active
-            SDL.SetRenderScale(renderer.Handle, 1f, 1f);   // sinon ImGui est dessiné à la mauvaise échelle
+            renderer.RenderScale = 1f;         // sinon l'écran réel serait dessiné à la mauvaise échelle
         }
 
         renderTexture.EndRender();

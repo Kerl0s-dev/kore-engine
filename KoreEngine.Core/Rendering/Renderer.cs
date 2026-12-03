@@ -2,65 +2,89 @@
 
 namespace KoreEngine;
 
+/// <summary>
+/// Façade de rendu 2D sur SDL_GPU. Les primitives (rectangles, textures, lignes, texte) alimentent
+/// un SpriteBatch, envoyé au GPU sur la cible courante (écran ou RenderTexture) à chaque Flush.
+/// Shaders et post-processing reviennent à l'étape 3 (IsGpu reste donc false).
+/// </summary>
 public class Renderer
 {
-    public IntPtr Handle { get; private set; }
+    /// <summary>Socle SDL_GPU (device, swapchain, command buffer de la frame).</summary>
+    public GpuContext Gpu { get; }
 
-    /// <summary>
-    /// Flush après chaque dessin. Désactivé : SDL regroupe lui-même les dessins consécutifs de même texture.
-    /// Les sprites avec shader flushent explicitement (SDL lit les uniforms au flush).
-    /// </summary>
+    /// <summary>Obsolète : il n'y a plus de SDL_Renderer. Reste à Zero tant que Shader/PostProcessor ne sont pas portés (étape 3).</summary>
+    public IntPtr Handle => IntPtr.Zero;
+
     public bool AutoFlush = false;
 
     public static float PixelsPerUnit = 100f;   // 1 unité = 100 pixels
 
-    /// <summary>Nom du driver SDL réellement utilisé ("gpu", "direct3d11"…).</summary>
     public string DriverName { get; private set; } = "";
 
     /// <summary>Rendu avec les effets plein écran de la caméra (voir PostProcessing).</summary>
     public PostProcessor PostProcess { get; private set; } = null!;
 
-    /// <summary>True si le driver "gpu" est actif : requis pour les shaders (SDL_GPURenderState).</summary>
-    public bool IsGpu => DriverName == "gpu";
+    /// <summary>Faux jusqu'à l'étape 3 : les shaders .shader reposaient sur SDL_GPURenderState.</summary>
+    public bool IsGpu => false;
+
+    readonly SpriteBatch batch;
+
+    RenderTexture? currentTarget;
+
+    /// <summary>Render texture actuellement ciblée par les draws (null = écran). Changer de cible vide le batch.</summary>
+    internal RenderTexture? CurrentTarget
+    {
+        get => currentTarget;
+        set
+        {
+            FlushBatch();
+            currentTarget = value;
+        }
+    }
+
+    float renderScale = 1f;
+
+    /// <summary>
+    /// Échelle logique -> pixels de la cible (remplace SDL_SetRenderScale). Utilisée par le Game view,
+    /// qui dessine en 1920x1080 logiques dans une texture de taille quelconque.
+    /// </summary>
+    public float RenderScale
+    {
+        get => renderScale;
+        set
+        {
+            if (value == renderScale) return;
+            FlushBatch();
+            renderScale = value;
+        }
+    }
 
     public Renderer(IntPtr window)
     {
-        // Le driver "gpu" est requis pour les shaders personnalisés (SDL_GPURenderState).
-        // Repli sur le driver par défaut s'il n'est pas disponible : tout fonctionne
-        // sauf les shaders.
-        Handle = SDL.CreateRenderer(window, "gpu");
-        if (Handle == IntPtr.Zero)
-        {
-            Logger.Warning($"Driver de rendu 'gpu' indisponible ({SDL.GetError()}) : repli sur le driver par défaut, shaders désactivés.");
-            Handle = SDL.CreateRenderer(window, null);
-        }
-
-        DriverName = SDL.GetRendererName(Handle) ?? "";
-        Logger.Log($"Renderer : driver '{DriverName}'");
+        Gpu = new GpuContext(window);
+        batch = new SpriteBatch(Gpu);
+        DriverName = "SDL_GPU (shaders : étape 3)";
+        Logger.Log($"Renderer : {DriverName}");
 
         ShaderCache.Init(this);
         PostProcess = new PostProcessor(this);
     }
 
-    /// <summary>
-    /// Active le shader pour les draws suivants (null = rendu SDL normal). À remettre à null après usage.
-    /// Sans effet si le driver n'est pas "gpu".
-    /// </summary>
-    public void SetShader(Shader? shader)
+    /// <summary>À appeler une fois par frame, avant tout rendu. False = fenêtre minimisée.</summary>
+    public bool BeginFrame()
     {
-        if (!IsGpu) return;
-        SDL.SetGPURenderState(Handle, shader?.State ?? IntPtr.Zero);
+        batch.Discard();
+        currentTarget = null;
+        renderScale = 1f;
+        return Gpu.BeginFrame();
     }
+
+    public void SetShader(Shader? shader) { }
 
     readonly HashSet<string> reportedSdlErrors = new();
 
-    /// <summary>Vide l'erreur SDL courante (à appeler juste avant un draw dont on veut surveiller l'échec).</summary>
     public void ClearSdlError() => SDL.ClearError();
 
-    /// <summary>
-    /// Si SDL a signalé une erreur depuis ClearSdlError (ex. pipeline GPU non créé : le draw est alors
-    /// abandonné sans rien afficher), la logue dans la Console, une seule fois par message.
-    /// </summary>
     public void ReportSdlError(string context)
     {
         string err = SDL.GetError();
@@ -70,41 +94,110 @@ public class Renderer
             Logger.Warning($"[SDL] {context} : {err}");
     }
 
+    /// <summary>Efface la cible courante (render texture si une est liée, sinon l'écran).</summary>
     public void Clear(Color? color)
     {
-        if (color != null)
-            SDL.SetRenderDrawColor(Handle, (byte)color.R, (byte)color.G, (byte)color.B, 255);
-        else
-            SDL.SetRenderDrawColor(Handle, 0, 0, 0, 255);
-        SDL.RenderClear(Handle);
+        FlushBatch(); // ce qui a été dessiné avant l'effacement doit atterrir avant lui
+
+        var c = new SDL.FColor
+        {
+            R = (color?.R ?? 0) / 255f,
+            G = (color?.G ?? 0) / 255f,
+            B = (color?.B ?? 0) / 255f,
+            A = 1f
+        };
+
+        if (currentTarget != null) currentTarget.Clear(c);
+        else Gpu.ClearSwapchain(c);
     }
 
+    /// <summary>Soumet la frame (équivalent de l'ancien Present).</summary>
     public void Present()
     {
-        SDL.FlushRenderer(Handle);
-        SDL.RenderPresent(Handle);
+        FlushBatch();
+        Gpu.EndFrame();
     }
 
-    public void Flush() => SDL.FlushRenderer(Handle);
+    public void Flush() => FlushBatch();
 
-    public void ResetClipRect() => SDL.SetRenderClipRect(Handle, IntPtr.Zero);
+    public void ResetClipRect() { }
 
-    private void AutoFlushIfEnabled()
+    void FlushBatch()
     {
-        if (AutoFlush) SDL.FlushRenderer(Handle);
+        if (!batch.HasQuads) return;
+
+        if (!Gpu.InFrame)
+        {
+            batch.Discard(); // fenêtre minimisée : pas de swapchain, rien à dessiner
+            return;
+        }
+
+        if (currentTarget != null)
+            batch.Flush(currentTarget.Texture, currentTarget.Width, currentTarget.Height, renderScale);
+        else
+            batch.Flush(Gpu.SwapchainTexture, Gpu.SwapchainWidth, Gpu.SwapchainHeight, renderScale);
     }
 
     // ---------------------------------------------------------------
-    // Rectangles
+    // Primitives
     // ---------------------------------------------------------------
+
+    static float N(int v) => v / 255f;
+
+    /// <summary>
+    /// Quad centré sur (cx, cy), tourné de angleDeg degrés (sens horaire à l'écran, comme SDL_RenderTextureRotated).
+    /// </summary>
+    void Quad(IntPtr texture, float cx, float cy, float w, float h, double angleDeg,
+        float u0, float v0, float u1, float v1, float r, float g, float b, float a)
+    {
+        if (texture == IntPtr.Zero) return;
+        if (batch.IsFull) FlushBatch();
+
+        float hw = w * 0.5f, hh = h * 0.5f;
+
+        if (angleDeg == 0.0)
+        {
+            batch.AddQuad(texture,
+                cx - hw, cy - hh, cx + hw, cy - hh,
+                cx - hw, cy + hh, cx + hw, cy + hh,
+                u0, v0, u1, v1, r, g, b, a);
+            return;
+        }
+
+        float rad = (float)(angleDeg * Math.PI / 180.0);
+        float cos = MathF.Cos(rad), sin = MathF.Sin(rad);
+
+        // Rotation autour du centre : x' = x cos - y sin ; y' = x sin + y cos (axe Y vers le bas = sens horaire)
+        void Corner(float px, float py, out float ox, out float oy)
+        {
+            ox = cx + px * cos - py * sin;
+            oy = cy + px * sin + py * cos;
+        }
+
+        Corner(-hw, -hh, out float x0, out float y0);
+        Corner(hw, -hh, out float x1, out float y1);
+        Corner(-hw, hh, out float x2, out float y2);
+        Corner(hw, hh, out float x3, out float y3);
+
+        batch.AddQuad(texture, x0, y0, x1, y1, x2, y2, x3, y3, u0, v0, u1, v1, r, g, b, a);
+    }
+
+    /// <summary>Rectangle plein aux coordonnées écran (x, y = coin haut-gauche).</summary>
+    void FillRect(float x, float y, float w, float h, float r, float g, float b, float a)
+    {
+        if (w <= 0f || h <= 0f) return;
+        Quad(batch.WhiteTexture, x + w * 0.5f, y + h * 0.5f, w, h, 0.0, 0f, 0f, 1f, 1f, r, g, b, a);
+    }
 
     public void DrawRectOutline(float x, float y, float w, float h, byte r, byte g, byte b, byte a)
     {
-        SDL.SetRenderDrawBlendMode(Handle, SDL.BlendMode.Blend);
-        SDL.SetRenderDrawColor(Handle, r, g, b, a);
-        var rect = new SDL.FRect { X = x, Y = y, W = w, H = h };
-        SDL.RenderRect(Handle, rect);
-        AutoFlushIfEnabled();
+        float fr = N(r), fg = N(g), fb = N(b), fa = N(a);
+
+        // Contour de 1 pixel, à l'intérieur du rectangle (comme SDL_RenderRect)
+        FillRect(x, y, w, 1f, fr, fg, fb, fa);
+        FillRect(x, y + h - 1f, w, 1f, fr, fg, fb, fa);
+        FillRect(x, y + 1f, 1f, h - 2f, fr, fg, fb, fa);
+        FillRect(x + w - 1f, y + 1f, 1f, h - 2f, fr, fg, fb, fa);
     }
 
     public void DrawRectOutline(float x, float y, float w, float h, byte r, byte g, byte b, byte a, Camera camera)
@@ -119,11 +212,7 @@ public class Renderer
 
     public void DrawRect(float x, float y, float w, float h, Color color, byte a)
     {
-        SDL.SetRenderDrawBlendMode(Handle, SDL.BlendMode.Blend);
-        SDL.SetRenderDrawColor(Handle, (byte)color.R, (byte)color.G, (byte)color.B, a);
-        var rect = new SDL.FRect { X = x, Y = y, W = w, H = h };
-        SDL.RenderFillRect(Handle, rect);
-        AutoFlushIfEnabled();
+        FillRect(x, y, w, h, N(color.R), N(color.G), N(color.B), N(a));
     }
 
     public void DrawRect(float x, float y, float w, float h, Color color, byte a, Camera camera)
@@ -136,142 +225,75 @@ public class Renderer
             color, a);
     }
 
-    // ---------------------------------------------------------------
-    // Textures
-    // ---------------------------------------------------------------
+    /// <summary>Charge une image (.png / .bmp) en texture GPU. Le handle retourné est un GpuTexture.Handle.</summary>
+    public IntPtr LoadTexture(string path) => GpuTexture.FromFile(Gpu, path).Handle;
 
-    public IntPtr LoadTexture(string path)
+    /// <summary>
+    /// Dessine une texture centrée sur (x, y). Avec une caméra, (x, y) est en unités monde et la taille (w, h)
+    /// en unités ; sans caméra, tout est en pixels écran.
+    /// </summary>
+    public void DrawTexture(IntPtr texture, float x, float y, float w, float h, Color color,
+        bool flipX = false, bool flipY = false, double angle = 0.0, Camera? camera = null)
     {
-        var surface = nint.Zero;
+        Place(ref x, ref y, ref w, ref h, ref angle, camera);
 
-        switch (Path.GetExtension(path))
-        {
-            case ".png":
-                surface = SDL.LoadPNG(path);
-                break;
+        float u0 = flipX ? 1f : 0f, u1 = flipX ? 0f : 1f;
+        float v0 = flipY ? 1f : 0f, v1 = flipY ? 0f : 1f;
 
-            case ".bmp":
-                surface = SDL.LoadBMP(path);
-                break;
-        }
-
-        if (surface == IntPtr.Zero)
-            throw new Exception($"Impossible de charger la texture: {path} ({SDL.GetError()})");
-
-        // Les PNG indexés (palette) créent sinon une texture "palette" que SDL ne résout que dans ses
-        // propres shaders : un shader personnalisé y lirait les index bruts (sprite noir). On convertit
-        // donc tout en RGBA32 (= ABGR8888 sur les machines little-endian) : rendu identique, et les shaders reçoivent toujours de vraies couleurs.
-        var rgba = SDL.ConvertSurface(surface, SDL.PixelFormat.ABGR8888);
-        if (rgba != IntPtr.Zero)
-        {
-            SDL.DestroySurface(surface);
-            surface = rgba;
-        }
-
-        var texture = SDL.CreateTextureFromSurface(Handle, surface);
-        SDL.DestroySurface(surface);
-        SDL.SetTextureBlendMode(texture, SDL.BlendMode.Blend);
-        return texture;
+        Quad(texture, x, y, w, h, angle, u0, v0, u1, v1, N(color.R), N(color.G), N(color.B), N(color.A));
     }
 
-    public void DrawTexture(IntPtr texture, float x, float y, float w, float h, Color color, bool flipX = false, bool flipY = false, double angle = 0.0, Camera? camera = null)
+    /// <summary>Comme DrawTexture, mais seule la zone "src" (en pixels de la texture) est dessinée.</summary>
+    public void DrawTexturePart(IntPtr texture, Rectangle src, float x, float y, float w, float h, Color color,
+        bool flipX = false, bool flipY = false, double angle = 0.0, Camera? camera = null)
     {
-        SDL.SetTextureColorMod(texture, (byte)color.R, (byte)color.G, (byte)color.B);
-        SDL.SetTextureAlphaMod(texture, (byte)color.A);
+        if (!GpuTexture.GetSize(texture, out int tw, out int th) || tw <= 0 || th <= 0) return;
 
-        double finalAngle = angle;
-        float destW = w;
-        float destH = h;
-        float centerX = x;
-        float centerY = y;
+        Place(ref x, ref y, ref w, ref h, ref angle, camera);
 
-        if (camera != null)
-        {
-            // 1. Transforme le centre du monde vers l'écran
-            var screenCenter = camera.WorldToScreen(new Vector2(centerX, centerY));
-            centerX = screenCenter.X;
-            centerY = screenCenter.Y;
+        float uA = src.X / tw, uB = (src.X + src.Width) / tw;
+        float vA = src.Y / th, vB = (src.Y + src.Height) / th;
 
-            // 2. Met à l'échelle en pixels
-            destW = w * PixelsPerUnit * camera.Zoom;
-            destH = h * PixelsPerUnit * camera.Zoom;
+        float u0 = flipX ? uB : uA, u1 = flipX ? uA : uB;
+        float v0 = flipY ? vB : vA, v1 = flipY ? vA : vB;
 
-            // 3. Combine l'angle avec la rotation de la caméra
-            finalAngle += camera.Rotation;
-        }
-
-        // 4. Calcule le rectangle destination en centrant autour du point converti
-        var dest = new SDL.FRect
-        {
-            X = centerX - destW * 0.5f,
-            Y = centerY - destH * 0.5f,
-            W = destW,
-            H = destH
-        };
-
-        var flip = (flipX ? SDL.FlipMode.Horizontal : SDL.FlipMode.None)
-                 | (flipY ? SDL.FlipMode.Vertical : SDL.FlipMode.None);
-
-        SDL.RenderTextureRotated(Handle, texture, IntPtr.Zero, dest, finalAngle, IntPtr.Zero, flip);
-
-        SDL.SetTextureColorMod(texture, 255, 255, 255);
-        SDL.SetTextureAlphaMod(texture, 255);
-
-        AutoFlushIfEnabled();
+        Quad(texture, x, y, w, h, angle, u0, v0, u1, v1, N(color.R), N(color.G), N(color.B), N(color.A));
     }
 
-    public void DrawTexturePart(IntPtr texture, Rectangle src, float x, float y, float w, float h, Color color, bool flipX = false, bool flipY = false, double angle = 0.0, Camera? camera = null)
+    /// <summary>Convertit centre / taille / angle monde -> écran quand une caméra est fournie.</summary>
+    static void Place(ref float x, ref float y, ref float w, ref float h, ref double angle, Camera? camera)
     {
-        SDL.SetTextureColorMod(texture, (byte)color.R, (byte)color.G, (byte)color.B);
-        SDL.SetTextureAlphaMod(texture, (byte)color.A);
+        if (camera == null) return;
 
-        double finalAngle = angle;
-        float destW = w;
-        float destH = h;
-        float centerX = x;
-        float centerY = y;
+        var screenCenter = camera.WorldToScreen(new Vector2(x, y));
+        x = screenCenter.X;
+        y = screenCenter.Y;
 
-        if (camera != null)
-        {
-            var screenCenter = camera.WorldToScreen(new Vector2(centerX, centerY));
-            centerX = screenCenter.X;
-            centerY = screenCenter.Y;
+        w *= PixelsPerUnit * camera.Zoom;
+        h *= PixelsPerUnit * camera.Zoom;
 
-            destW = w * PixelsPerUnit * camera.Zoom;
-            destH = h * PixelsPerUnit * camera.Zoom;
-            finalAngle += camera.Rotation;
-        }
-
-        var srcRect = new SDL.FRect { X = src.X, Y = src.Y, W = src.Width, H = src.Height };
-        var dest = new SDL.FRect
-        {
-            X = centerX - destW * 0.5f,
-            Y = centerY - destH * 0.5f,
-            W = destW,
-            H = destH
-        };
-
-        var flip = (flipX ? SDL.FlipMode.Horizontal : SDL.FlipMode.None)
-                 | (flipY ? SDL.FlipMode.Vertical : SDL.FlipMode.None);
-
-        SDL.RenderTextureRotated(Handle, texture, srcRect, dest, finalAngle, IntPtr.Zero, flip);
-
-        SDL.SetTextureColorMod(texture, 255, 255, 255);
-        SDL.SetTextureAlphaMod(texture, 255);
-
-        AutoFlushIfEnabled();
+        angle += camera.Rotation;
     }
 
     // ---------------------------------------------------------------
-    // Lines
+    // Lignes
     // ---------------------------------------------------------------
 
+    /// <summary>Ligne de 1 pixel d'épaisseur (un quad fin orienté).</summary>
     public void DrawLine(float x1, float y1, float x2, float y2, byte r, byte g, byte b, byte a)
     {
-        SDL.SetRenderDrawBlendMode(Handle, SDL.BlendMode.Blend);
-        SDL.SetRenderDrawColor(Handle, r, g, b, a);
-        SDL.RenderLine(Handle, x1, y1, x2, y2);
-        AutoFlushIfEnabled();
+        float dx = x2 - x1, dy = y2 - y1;
+        float len = MathF.Sqrt(dx * dx + dy * dy);
+        if (len <= 0.0001f) return;
+        if (batch.IsFull) FlushBatch();
+
+        // Demi-épaisseur = 0.5 px, perpendiculaire à la ligne
+        float nx = -dy / len * 0.5f, ny = dx / len * 0.5f;
+
+        batch.AddQuad(batch.WhiteTexture,
+            x1 + nx, y1 + ny, x2 + nx, y2 + ny,
+            x1 - nx, y1 - ny, x2 - nx, y2 - ny,
+            0f, 0f, 1f, 1f, N(r), N(g), N(b), N(a));
     }
 
     public void WorldLine(Camera cam, Vector2 p, Vector2 q, byte r, byte g, byte b, byte a)

@@ -81,15 +81,14 @@ public partial class EditorWindow
         SDL.Init(SDL.InitFlags.Video);
         window = SDL.CreateWindow(title, width, height, SDL.WindowFlags.Resizable | SDL.WindowFlags.Maximized);
         SDL.StartTextInput(window); // active les événements TextInput SDL3 (Cela permet de modifier des champs textuels)
-        
+
         Renderer = new Renderer(window);
         TextureCache.Init(Renderer); // Initialise le cache de texture
         FontManager.Init(Renderer); // Initialise le cache de polices
         EditorIcons.Init(Renderer); //Initialise les icônes de l'éditeur
         AudioManager.Init(); // Initialise le moteur audio (SDL_mixer)
-        SDL.SetRenderVSync(Renderer.Handle, 1);
 
-        imguiBackend = new ImGuiBackend(Renderer);
+        imguiBackend = new ImGuiBackend(Renderer.Gpu);
         imguiBackend.Init(width, height);
 
         InitializeImGUIStyle();
@@ -203,6 +202,7 @@ public partial class EditorWindow
             }
 
             // 6. Rendu.
+            Renderer.BeginFrame(); // acquiert le command buffer et la swapchain de la frame
             // Scene view : toujours EditorCamera
             scenePanel?.ApplyPendingResize(scenePanel.EditorCamera);
             scenePanel?.RenderScene(SceneManager.Current, scenePanel.EditorCamera, editorMode: true);
