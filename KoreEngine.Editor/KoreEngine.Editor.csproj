@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <AssemblyName>KoreEngine.Editor</AssemblyName>
+    <AssemblyName>Kore Engine Editor</AssemblyName>
     <ApplicationIcon Condition="'$(OS)' == 'Windows_NT'">..\icon.ico</ApplicationIcon>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>

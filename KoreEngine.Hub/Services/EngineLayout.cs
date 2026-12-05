@@ -2,17 +2,13 @@
 
 namespace KoreEngine.Hub.Services;
 
-/// <summary>
-/// Localise l'éditeur, la DLL moteur et le dossier des modèles de projet :
-///   - distribution : Editor/ et Templates/ à côté du Hub ;
-///   - développement : dépôt KoreEngine contenant KoreEngine.Editor et KoreEngine.Hub.
-/// </summary>
-public sealed record EngineLayout(string EditorExe, string RuntimeDll, string TemplatesDir)
+public sealed record EngineLayout(string EditorExe, string RuntimeDll)
 {
     const string RuntimeDllName = "KoreEngine.Core.dll";
 
-    public static string EditorExeName =>
-        OperatingSystem.IsWindows() ? "KoreEngine.Editor.exe" : "KoreEngine.Editor";
+    public static string EditorExeName => OperatingSystem.IsWindows() ? "Kore Engine Editor.exe" : "Kore Engine Editor";
+
+    public string EditorDir => Path.GetDirectoryName(EditorExe)!;
 
     /// <summary>Version du moteur lue depuis la DLL principale, ou "—" si illisible.</summary>
     public string Version
@@ -46,10 +42,9 @@ public sealed record EngineLayout(string EditorExe, string RuntimeDll, string Te
         string editorDir = Path.Combine(hubDir, "Editor");
         string editorExe = Path.Combine(editorDir, EditorExeName);
         string runtimeDll = Path.Combine(editorDir, RuntimeDllName);
-        string templatesDir = Path.Combine(hubDir, "Templates");
 
-        return File.Exists(editorExe) && File.Exists(runtimeDll) && Directory.Exists(templatesDir)
-            ? new EngineLayout(editorExe, runtimeDll, templatesDir)
+        return File.Exists(editorExe) && File.Exists(runtimeDll)
+            ? new EngineLayout(editorExe, runtimeDll)
             : null;
     }
 
@@ -84,43 +79,18 @@ public sealed record EngineLayout(string EditorExe, string RuntimeDll, string Te
             return null;
 
         string editorDir = Path.GetDirectoryName(editorExe)!;
-        string? runtimeDll = FindCoreDll(repository, editorExe);
+        string? runtimeDll = FindCoreDll(editorExe);
         if (runtimeDll == null)
             return null;
 
-        return new EngineLayout(editorExe, runtimeDll, repository);
+        return new EngineLayout(editorExe, runtimeDll);
     }
 
-    static string? FindCoreDll(string repository, string editorExePath)
+    static string? FindCoreDll(string editorExePath)
     {
         bool preferRelease = editorExePath.Contains("Release", StringComparison.OrdinalIgnoreCase);
-        string coreBinRoot = Path.Combine(repository, "KoreEngine.Core", "bin");
 
-        if (Directory.Exists(coreBinRoot))
-        {
-            try
-            {
-                string? dll = Directory.EnumerateFiles(coreBinRoot, RuntimeDllName, SearchOption.AllDirectories)
-                    .Where(path =>
-                    {
-                        string? dir = Path.GetDirectoryName(path);
-                        return dir != null && dir.Contains("net10.0", StringComparison.OrdinalIgnoreCase);
-                    })
-                    .OrderByDescending(path => preferRelease
-                        ? path.Contains("Release", StringComparison.OrdinalIgnoreCase)
-                        : path.Contains("Debug", StringComparison.OrdinalIgnoreCase))
-                    .ThenByDescending(File.GetLastWriteTimeUtc)
-                    .FirstOrDefault();
-
-                if (dll != null)
-                    return dll;
-            }
-            catch
-            {
-                // On tente le repli à côté de l'éditeur ci-dessous
-            }
-        }
-
+        // Sinon on tente de trouver la DLL à côté de l'éditeur (distribution complète).
         string nextToEditor = Path.Combine(Path.GetDirectoryName(editorExePath)!, RuntimeDllName);
         return File.Exists(nextToEditor) ? nextToEditor : null;
     }

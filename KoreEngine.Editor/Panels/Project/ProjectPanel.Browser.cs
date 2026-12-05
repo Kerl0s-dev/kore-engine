@@ -252,7 +252,7 @@ partial class ProjectPanel
 
         if (isReadOnly)
         {
-            ImGui.TextDisabled("Dossier en lecture seule");
+            ImGui.TextDisabled("Directory in read-only mode");
             ImGui.Separator();
         }
         else

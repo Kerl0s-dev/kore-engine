@@ -226,7 +226,7 @@ public sealed class HubWindow : IDisposable
         var engine = GetEngine();
         if (engine == null)
         {
-            newProjectDialog!.SetError("Engine not found (KoreEngine.Editor not compiled, or incomplete distribution ?).");
+            newProjectDialog!.SetError("Engine not found (Kore Engine Editor not compiled, or incomplete distribution ?).");
             return;
         }
 

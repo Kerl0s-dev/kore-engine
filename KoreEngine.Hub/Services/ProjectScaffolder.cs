@@ -25,8 +25,8 @@ public static class ProjectScaffolder
         WriteScriptsCsproj(projectPath, projectName, engine.RuntimeDll, Log);
         WriteSln(projectPath, projectName, Log);
         WriteGitIgnore(projectPath, Log);
-        WriteImGui(engine.TemplatesDir, projectPath, Log);
-        WritePackages(engine.TemplatesDir, projectPath, Log);
+        WriteImGui(engine.EditorDir, projectPath, Log);
+        WritePackages(engine.EditorDir, projectPath, Log);
 
         Log("[ProjectScaffolder] Project created successfully.");
     }

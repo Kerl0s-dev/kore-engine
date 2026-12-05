@@ -4,9 +4,8 @@ using System.Diagnostics;
 namespace KoreEngine.Hub.Services;
 
 /// <summary>
-/// Ouvre un projet : l'éditeur est un exécutable unique (KoreEngine.Editor), déjà compilé, qu'on lance avec
-///   --project &lt;dossier du projet&gt;
-/// Plus de dotnet clean/build/publish à chaque ouverture, et plus de SDK .NET nécessaire pour éditer.
+/// Ouvre un projet dans l'éditeur. L'éditeur est partagé par tous les projets, il n'est pas copié dans chaque projet.
+/// Cela permet de réduire la taille des projets et de ne pas avoir à recompiler l'éditeur pour chaque projet.
 /// </summary>
 public static class EditorLauncher
 {
@@ -21,7 +20,7 @@ public static class EditorLauncher
         {
             if (engine == null)
             {
-                onLogLine("Editor not found : compile KoreEngine.Editor (source repository) or use a complete engine distribution.");
+                onLogLine("Editor not found : compile Kore Engine Editor (source repository) or use a complete engine distribution.");
                 onFinished(false);
                 return;
             }
