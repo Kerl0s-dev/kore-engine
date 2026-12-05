@@ -99,7 +99,6 @@ public sealed class UiContext
 {
     public IntPtr Renderer { get; }
     public TextCache Text { get; }
-    public ImageCache Images { get; }
     public UiInput Input { get; } = new();
 
     /// <summary>Widget qui reçoit le clavier (un champ de texte), ou null.</summary>
@@ -109,11 +108,10 @@ public sealed class UiContext
     public int WindowWidth { get; set; }
     public int WindowHeight { get; set; }
 
-    public UiContext(IntPtr renderer, TextCache text, ImageCache images)
+    public UiContext(IntPtr renderer, TextCache text)
     {
         Renderer = renderer;
         Text = text;
-        Images = images;
     }
 
     public void FillRect(float x, float y, float w, float h, Rgba c)

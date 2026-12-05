@@ -12,7 +12,6 @@ public sealed class HubWindow : IDisposable
     IntPtr window;
 
     public IntPtr Renderer { get; }
-    public ImageCache Images { get; }
     public TextCache Text { get; }
 
     // Nom du fichier dans KoreEngine.Hub\Fonts\ (copié à côté de l'exe au build).
@@ -71,9 +70,8 @@ public sealed class HubWindow : IDisposable
         if (Renderer == IntPtr.Zero)
             throw new Exception($"SDL.CreateRenderer failed : {SDL.GetError()}");
 
-        Images = new ImageCache(Renderer);
         Text = new TextCache(Renderer, Path.Combine(AppContext.BaseDirectory, "Fonts", FontFile));
-        ui = new UiContext(Renderer, Text, Images);
+        ui = new UiContext(Renderer, Text);
 
         BuildUi();
 
@@ -456,9 +454,9 @@ public sealed class HubWindow : IDisposable
 
     public void Dispose()
     {
+        // L'ordre est hyper important ici. On doit détruire les textures avant le renderer, et le renderer avant la fenêtre.
         SDL.RemoveEventWatch(resizeWatch, IntPtr.Zero);
-        Text.Dispose();   // avant le renderer
-        Images.Dispose();
+        Text.Dispose();
         SDL.DestroyRenderer(Renderer);
         SDL.DestroyWindow(window);
         SDL.Quit();

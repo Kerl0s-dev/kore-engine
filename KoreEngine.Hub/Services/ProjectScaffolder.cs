@@ -5,10 +5,7 @@ using System.Text.RegularExpressions;
 namespace KoreEngine.Hub.Services;
 
 /// <summary>
-/// Crée un projet de jeu. Un projet ne contient plus ni éditeur, ni Player, ni copie du moteur :
-/// seulement ses contenus (Assets/, Packages/), sa disposition de fenêtres (imgui.ini) et un
-/// projet Scripts (.Scripts.csproj + .sln) qui sert à éditer les scripts dans Visual Studio.
-/// L'éditeur, partagé par tous les projets, est lancé avec le chemin du projet (voir EditorLauncher).
+/// Crée un projet de jeu. Un projet contient uniquement les Assets et sa solution.
 /// </summary>
 public static class ProjectScaffolder
 {
