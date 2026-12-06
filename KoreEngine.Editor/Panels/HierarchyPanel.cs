@@ -358,6 +358,13 @@ public class HierarchyPanel
                 }
             ),
 
+            "Light" => CreateWithComponents("Light",
+                new DirectionalLight()
+                {
+                    Intensity = 1.0f,
+                }
+            ),
+
             "Physics" => CreateWithComponents("Physics Object",
                 new SpriteRenderer()
                 {

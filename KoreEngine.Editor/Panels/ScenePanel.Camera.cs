@@ -13,7 +13,7 @@ partial class ScenePanel
 
     private Vector2 zoomAnchor;
 
-   // point sous lequel on zoome (coordonnées viewport)
+    // point sous lequel on zoome (coordonnées viewport)
 
     // Vitesse de zoom (facteur multiplicatif par cran de molette).
     const float ZoomStep = 0.1f;
@@ -31,10 +31,97 @@ partial class ScenePanel
     /// <summary>Recentre la caméra éditeur sur un point du monde (touche F, « Frame Selected »...).</summary>
     public void FocusOn(Vector2 worldPos) => cameraTargetPosition = worldPos;
 
+    /// <summary>Vrai tant que le clic droit est maintenu dans la vue 3D (vol libre) : les raccourcis W/E/R sont alors réservés au déplacement.</summary>
+    public bool IsFlying { get; private set; }
+
+    enum Drag3D { None, Orbit, Pan }
+    Drag3D drag3D = Drag3D.None;
+
+    float flySpeed = 6f;   // unités par seconde
+
+    /// <summary>Recentre la caméra éditeur sur l'objet sélectionné (touche F), en 2D comme en 3D.</summary>
+    public void FocusSelected()
+    {
+        var selected = EditorSelection.Selected;
+        if (selected == null) return;
+
+        if (EditorCamera.Is3D)
+        {
+            var scale = selected.transform.WorldScale3;
+            float radius = MathF.Max(0.5f, 0.87f * MathF.Max(MathF.Abs(scale.X), MathF.Max(MathF.Abs(scale.Y), MathF.Abs(scale.Z))));
+            EditorCamera.Focus(selected.transform.WorldPosition3, radius);
+        }
+        else
+        {
+            FocusOn(selected.transform.WorldPosition);
+        }
+    }
+
+    /// <summary>Bascule 2D / 3D de la Scene view, en gardant le cadrage.</summary>
+    void SetView3D(bool enable)
+    {
+        if (EditorCamera.Is3D == enable) return;
+
+        EditorCamera.SetMode3D(enable);
+        drag3D = Drag3D.None;
+        IsFlying = false;
+
+        if (!enable)
+        {
+            // Les cibles de lissage de la vue 2D reprennent l'état de la caméra
+            cameraTargetZoom = EditorCamera.Zoom;
+            cameraTargetPosition = EditorCamera.Position;
+        }
+    }
+
+    /// <summary>
+    /// Vue 3D, appelée à CHAQUE frame en mode édition :
+    ///  Alt + clic gauche : orbite · clic droit : regard libre + W A S D (Q / E : bas / haut, Maj : rapide, molette : vitesse)
+    ///  clic molette : déplacement · molette : zoom vers le pivot.
+    /// Un geste commencé dans le viewport continue même si la souris en sort.
+    /// </summary>
+    void UpdateCamera3D(ImGuiIOPtr io, bool overViewport, float dt)
+    {
+        // Début des gestes : seulement au clic dans le viewport
+        if (overViewport)
+        {
+            if (io.MouseClicked[1]) IsFlying = true;
+            else if (io.MouseClicked[0] && io.KeyAlt) drag3D = Drag3D.Orbit;
+            else if (io.MouseClicked[2]) drag3D = Drag3D.Pan;
+        }
+
+        if (!io.MouseDown[1]) IsFlying = false;
+        if (drag3D == Drag3D.Orbit && !io.MouseDown[0]) drag3D = Drag3D.None;
+        if (drag3D == Drag3D.Pan && !io.MouseDown[2]) drag3D = Drag3D.None;
+
+        if (drag3D == Drag3D.Orbit) EditorCamera.Orbit(io.MouseDelta.X, io.MouseDelta.Y);
+        else if (drag3D == Drag3D.Pan) EditorCamera.Pan(io.MouseDelta.X, io.MouseDelta.Y);
+
+        if (IsFlying)
+        {
+            EditorCamera.Look(io.MouseDelta.X, io.MouseDelta.Y);
+
+            // Pendant le vol, la molette règle la vitesse
+            if (io.MouseWheel != 0f) flySpeed = Math.Clamp(flySpeed * MathF.Pow(1.25f, io.MouseWheel), 0.5f, 500f);
+
+            float speed = flySpeed * (io.KeyShift ? 3f : 1f) * dt;
+            float forward = (ImGui.IsKeyDown(ImGuiKey.W) ? 1f : 0f) - (ImGui.IsKeyDown(ImGuiKey.S) ? 1f : 0f);
+            float right = (ImGui.IsKeyDown(ImGuiKey.D) ? 1f : 0f) - (ImGui.IsKeyDown(ImGuiKey.A) ? 1f : 0f);
+            float up = (ImGui.IsKeyDown(ImGuiKey.E) ? 1f : 0f) - (ImGui.IsKeyDown(ImGuiKey.Q) ? 1f : 0f);
+
+            if (forward != 0f || right != 0f || up != 0f)
+                EditorCamera.Fly(right * speed, up * speed, forward * speed);
+        }
+        else if (overViewport && io.MouseWheel != 0f)
+        {
+            EditorCamera.Dolly(io.MouseWheel);
+        }
+    }
+
     // Entrées : seulement quand la souris survole le viewport
     const float ScrollPanPixels = 80f;
 
-   // distance à l'écran par cran de molette
+    // distance à l'écran par cran de molette
 
     void HandleCameraInput(ImGuiIOPtr io, Vector2 mouseViewport)
     {

@@ -36,13 +36,13 @@ public partial class ScenePanel
 
     const float ArmLength = 50f;
 
-   // en unités monde — l'écran suit automatiquement via WorldToScreen (zoom pris en compte)
+    // en unités monde — l'écran suit automatiquement via WorldToScreen (zoom pris en compte)
     const float HandleSize = 14f;
 
-   // idem, en unités monde
+    // idem, en unités monde
     const float HitPadding = 10f;
 
-   // marge de tolérance de clic, en pixels écran
+    // marge de tolérance de clic, en pixels écran
 
     public ScenePanel(Renderer renderer, RenderTexture renderTexture)
     {
@@ -99,15 +99,33 @@ public partial class ScenePanel
             scene.Camera = camera;
         }
 
+        // Vue 3D de l'éditeur : fond, grille avant la scène (les maillages la recouvrent), repères après
+        bool view3D = editorMode && camera is EditorCamera { Is3D: true };
+
         renderTexture.BeginRender();
         UIContext.HideUI = true;
         try
         {
-            scene?.Render(renderer);
-            if (editorMode && camera != null)
-                RenderColliderOverlay(camera);
+            if (view3D)
+            {
+                renderer.Clear(new Color(48, 48, 54));
+                RenderGrid3D(camera!);
+            }
 
-            RenderGizmos();
+            scene?.Render(renderer);
+
+            if (view3D)
+            {
+                RenderSelection3D(camera!);
+                RenderCameraFrustums3D(camera!);
+            }
+            else
+            {
+                if (editorMode && camera != null)
+                    RenderColliderOverlay(camera);
+
+                RenderGizmos();
+            }
 
             Gizmo.CurrentRenderer = renderer;
             Gizmo.CurrentCamera = camera;
@@ -151,6 +169,10 @@ public partial class ScenePanel
 
         var io = ImGui.GetIO();
         bool overViewport = ImGui.IsItemHovered();
+
+        // Boutons 2D / 3D en surimpression ; un clic dessus ne doit pas agir sur le viewport
+        bool overToolbar = editorMode && DrawViewToolbar(imageScreenPos, avail);
+        overViewport &= !overToolbar;
         System.Numerics.Vector2 mouseScreen = io.MousePos;
 
         // Souris en coordonnées locales au viewport (texture).
@@ -158,10 +180,25 @@ public partial class ScenePanel
 
         // Contrôles caméra éditeur — uniquement en mode édition et quand
         // la souris est au-dessus du viewport.
-        if (editorMode && overViewport) HandleCameraInput(io, localMouse);
-        if (editorMode) StepEditorCamera(Time.deltaTime);
+        if (editorMode && EditorCamera.Is3D)
+        {
+            UpdateCamera3D(io, overViewport, Time.deltaTime);
+        }
+        else
+        {
+            if (editorMode && overViewport) HandleCameraInput(io, localMouse);
+            if (editorMode) StepEditorCamera(Time.deltaTime);
+        }
 
-        if (editorMode)
+        if (editorMode && EditorCamera.Is3D)
+        {
+            DrawViewHints(imageScreenPos);
+
+            // Un geste de caméra (Alt + clic, clic droit...) ne sélectionne rien
+            if (overViewport && io.MouseClicked[0] && !io.KeyAlt)
+                TryPickObject3D(imageScreenPos, avail);
+        }
+        else if (editorMode)
         {
             DrawCameraGizmos(imageScreenPos, avail);
 

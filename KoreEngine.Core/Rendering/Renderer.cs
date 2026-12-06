@@ -255,6 +255,7 @@ public class Renderer
 
     public void DrawRectOutline(float x, float y, float w, float h, byte r, byte g, byte b, byte a, Camera camera)
     {
+        if (camera.Projection == CameraProjection.Perspective) return;
         var screen = camera.WorldToScreen(new Vector2(x, y));
         DrawRectOutline(
             screen.X, screen.Y,
@@ -270,6 +271,7 @@ public class Renderer
 
     public void DrawRect(float x, float y, float w, float h, Color color, byte a, Camera camera)
     {
+        if (camera.Projection == CameraProjection.Perspective) return;
         var screen = camera.WorldToScreen(new Vector2(x, y));
         DrawRect(
             screen.X, screen.Y,
@@ -308,6 +310,7 @@ public class Renderer
     public void DrawTexture(IntPtr texture, float x, float y, float w, float h, Color color,
         bool flipX = false, bool flipY = false, double angle = 0.0, Camera? camera = null)
     {
+        if (camera?.Projection == CameraProjection.Perspective) return; // sprites 2D : pas encore placés en perspective
         Place(ref x, ref y, ref w, ref h, ref angle, camera);
 
         float u0 = flipX ? 1f : 0f, u1 = flipX ? 0f : 1f;
@@ -321,6 +324,7 @@ public class Renderer
         bool flipX = false, bool flipY = false, double angle = 0.0, Camera? camera = null)
     {
         if (!GpuTexture.GetSize(texture, out int tw, out int th) || tw <= 0 || th <= 0) return;
+        if (camera?.Projection == CameraProjection.Perspective) return;
 
         Place(ref x, ref y, ref w, ref h, ref angle, camera);
 
@@ -353,7 +357,7 @@ public class Renderer
     // ---------------------------------------------------------------
 
     /// <summary>Ligne de 1 pixel d'épaisseur (un quad fin orienté).</summary>
-    public void DrawLine(float x1, float y1, float x2, float y2, byte r, byte g, byte b, byte a)
+    public void DrawLine(float x1, float y1, float x2, float y2, byte r, byte g, byte b, byte a, float thickness = 1f)
     {
         float dx = x2 - x1, dy = y2 - y1;
         float len = MathF.Sqrt(dx * dx + dy * dy);
@@ -361,8 +365,8 @@ public class Renderer
         if (meshPass.HasDraws) FlushMeshes();
         if (batch.IsFull) FlushQuads();
 
-        // Demi-épaisseur = 0.5 px, perpendiculaire à la ligne
-        float nx = -dy / len * 0.5f, ny = dx / len * 0.5f;
+        // Demi-épaisseur, perpendiculaire à la ligne
+        float nx = -dy / len * 0.5f * thickness, ny = dx / len * 0.5f * thickness;
 
         batch.AddQuad(batch.WhiteTexture,
             x1 + nx, y1 + ny, x2 + nx, y2 + ny,
@@ -370,8 +374,32 @@ public class Renderer
             0f, 0f, 1f, 1f, N(r), N(g), N(b), N(a));
     }
 
+    /// <summary>
+    /// Ligne entre deux points 3D, projetée par la caméra (perspective ou orthographique) et dessinée à l'écran.
+    /// Pas de test de profondeur : à dessiner AVANT les maillages pour qu'ils la recouvrent (grille), ou APRÈS pour une surimpression.
+    /// </summary>
+    public void DrawLine3D(Camera cam, Vector3 p, Vector3 q, byte r, byte g, byte b, byte a, float thickness = 1f)
+    {
+        if (cam.ViewWidth <= 0 || cam.ViewHeight <= 0) return;
+
+        var viewProjection = cam.ViewProjectionMatrix;
+        var ca = System.Numerics.Vector4.Transform(new System.Numerics.Vector4(p.X, p.Y, p.Z, 1f), viewProjection);
+        var cb = System.Numerics.Vector4.Transform(new System.Numerics.Vector4(q.X, q.Y, q.Z, 1f), viewProjection);
+
+        // Découpe contre le plan proche : un point derrière la caméra (w <= 0) ne se projette pas
+        const float epsilon = 1e-4f;
+        if (ca.W < epsilon && cb.W < epsilon) return;
+        if (ca.W < epsilon) ca = System.Numerics.Vector4.Lerp(ca, cb, (epsilon - ca.W) / (cb.W - ca.W));
+        else if (cb.W < epsilon) cb = System.Numerics.Vector4.Lerp(cb, ca, (epsilon - cb.W) / (ca.W - cb.W));
+
+        float x1 = (ca.X / ca.W * 0.5f + 0.5f) * cam.ViewWidth, y1 = (0.5f - ca.Y / ca.W * 0.5f) * cam.ViewHeight;
+        float x2 = (cb.X / cb.W * 0.5f + 0.5f) * cam.ViewWidth, y2 = (0.5f - cb.Y / cb.W * 0.5f) * cam.ViewHeight;
+        DrawLine(x1, y1, x2, y2, r, g, b, a, thickness);
+    }
+
     public void WorldLine(Camera cam, Vector2 p, Vector2 q, byte r, byte g, byte b, byte a)
     {
+        if (cam.Projection == CameraProjection.Perspective) return; // primitives 2D : pas de sens en perspective
         var s0 = cam.WorldToScreen(p);
         var s1 = cam.WorldToScreen(q);
         DrawLine(s0.X, s0.Y, s1.X, s1.Y, r, g, b, a);

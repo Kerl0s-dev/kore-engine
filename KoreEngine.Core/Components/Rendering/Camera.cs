@@ -11,7 +11,7 @@ public enum CameraProjection
 public class Camera : Component
 {
     /// <summary>Orthographique (2D, par défaut) ou perspective (3D).</summary>
-    public CameraProjection Projection = CameraProjection.Orthographic;
+    public CameraProjection Projection = CameraProjection.Perspective;
 
     /// <summary>Champ de vision vertical en degrés (projection perspective).</summary>
     [Range(1f, 179f)] public float FieldOfView = 60f;

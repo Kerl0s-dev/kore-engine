@@ -1,0 +1,281 @@
+﻿using ImGuiNET;
+using KoreEngine.UI;
+using System.Numerics;
+
+namespace KoreEngine;
+
+/// <summary>Vue 3D de la Scene view : bascule 2D/3D, grille, repères de sélection, caméras, sélection au rayon.</summary>
+partial class ScenePanel
+{
+    // ---------------------------------------------------------------
+    // Barre d'outils 2D / 3D
+    // ---------------------------------------------------------------
+
+    bool ToggleButton(string label, bool active)
+    {
+        if (active) ImGui.PushStyleColor(ImGuiCol.Button, new System.Numerics.Vector4(0.20f, 0.42f, 0.78f, 1f));
+        bool clicked = ImGui.Button(label, new System.Numerics.Vector2(34, 22));
+        if (active) ImGui.PopStyleColor();
+        return clicked;
+    }
+
+    /// <summary>Dessine les boutons 2D / 3D dans le coin du viewport. Retourne vrai si la souris les survole.</summary>
+    bool DrawViewToolbar(System.Numerics.Vector2 imageScreenPos, System.Numerics.Vector2 imageSize)
+    {
+        var start = imageScreenPos + new System.Numerics.Vector2(8, 8);
+        ImGui.SetCursorScreenPos(start);
+
+        bool is3D = EditorCamera.Is3D;
+        if (ToggleButton("2D", !is3D)) SetView3D(false);
+        ImGui.SameLine(0f, 2f);
+        if (ToggleButton("3D", is3D)) SetView3D(true);
+
+        var end = ImGui.GetItemRectMax();
+        var mouse = ImGui.GetIO().MousePos;
+        return mouse.X >= start.X - 2 && mouse.X <= end.X + 2 && mouse.Y >= start.Y - 2 && mouse.Y <= end.Y + 2;
+    }
+
+    void DrawViewHints(System.Numerics.Vector2 imageScreenPos)
+    {
+        var dl = ImGui.GetWindowDrawList();
+        var pos = imageScreenPos + new System.Numerics.Vector2(10, 38);
+        dl.AddText(pos, Col(1f, 1f, 1f, 0.55f),
+            "Alt+clic gauche : orbite   Clic droit + WASD/QE : vol   Clic molette : déplacer   Molette : zoom   F : cadrer");
+    }
+
+    // ---------------------------------------------------------------
+    // Grille et repères (lignes projetées, sans test de profondeur)
+    // ---------------------------------------------------------------
+
+    /// <summary>Grille dans le plan XZ (Y = 0). Le pas s'adapte à la distance : 1, 10, 100... unités.</summary>
+    void RenderGrid3D(Camera cam)
+    {
+        float distance = cam is EditorCamera ec ? ec.Distance : 10f;
+        float step = MathF.Pow(10f, MathF.Floor(MathF.Log10(MathF.Max(distance, 1f) / 4f)));
+        step = MathF.Max(step, 0.1f);
+
+        int half = 50;
+        float extent = half * step;
+
+        for (int i = -half; i <= half; i++)
+        {
+            if (i == 0) continue;
+
+            bool major = i % 10 == 0;
+            byte alpha = major ? (byte)120 : (byte)55;
+            float t = i * step;
+
+            renderer.DrawLine3D(cam, new Vector3(-extent, 0f, t), new Vector3(extent, 0f, t), 150, 150, 160, alpha);
+            renderer.DrawLine3D(cam, new Vector3(t, 0f, -extent), new Vector3(t, 0f, extent), 150, 150, 160, alpha);
+        }
+
+        // Axes du monde : X rouge, Z bleu
+        renderer.DrawLine3D(cam, new Vector3(-extent, 0f, 0f), new Vector3(extent, 0f, 0f), 220, 70, 70, 200);
+        renderer.DrawLine3D(cam, new Vector3(0f, 0f, -extent), new Vector3(0f, 0f, extent), 70, 110, 230, 200);
+    }
+
+    static readonly Vector3[] BoxCorners =
+    {
+        new(-0.5f, -0.5f, -0.5f), new(0.5f, -0.5f, -0.5f), new(0.5f, 0.5f, -0.5f), new(-0.5f, 0.5f, -0.5f),
+        new(-0.5f, -0.5f,  0.5f), new(0.5f, -0.5f,  0.5f), new(0.5f, 0.5f,  0.5f), new(-0.5f, 0.5f,  0.5f),
+    };
+
+    static readonly (int A, int B)[] BoxEdges =
+    {
+        (0, 1), (1, 2), (2, 3), (3, 0),   // face arrière
+        (4, 5), (5, 6), (6, 7), (7, 4),   // face avant
+        (0, 4), (1, 5), (2, 6), (3, 7),   // arêtes
+    };
+
+    /// <summary>Demi-étendues de la boîte de sélection locale d'un objet (maillage ou sprite), ou null s'il n'en a pas.</summary>
+    static Vector3? LocalPickHalfExtents(GameObject obj)
+    {
+        var mesh = obj.GetComponent<MeshRenderer>();
+        if (mesh != null)
+            return mesh.Mesh == PrimitiveMesh.Plane ? new Vector3(0.5f, 0.01f, 0.5f) : new Vector3(0.5f);
+
+        if (obj.GetComponent<SpriteRenderer>() != null)
+            return new Vector3(0.5f, 0.5f, 0.01f);
+
+        return null;
+    }
+
+    /// <summary>Boîte orange autour de l'objet sélectionné, et ses axes (rouge X, vert Y, bleu Z).</summary>
+    void RenderSelection3D(Camera cam)
+    {
+        var selected = EditorSelection.Selected;
+        if (selected == null || !selected.ActiveInHierarchy) return;
+
+        var world = selected.transform.WorldMatrix;
+        var origin = selected.transform.WorldPosition3;
+
+        var half = LocalPickHalfExtents(selected);
+        if (half != null)
+        {
+            var corners = new Vector3[8];
+            for (int i = 0; i < 8; i++)
+            {
+                var local = BoxCorners[i] * (half.Value * 2f);
+                corners[i] = System.Numerics.Vector3.Transform(local.ToNumerics(), world).ToKore();
+            }
+
+            foreach (var (a, b) in BoxEdges)
+                renderer.DrawLine3D(cam, corners[a], corners[b], 255, 160, 40, 255, 1.5f);
+        }
+
+        // Axes de taille constante à l'écran : proportionnelle à la distance caméra - objet
+        float size = cam.Projection == CameraProjection.Perspective
+            ? Vector3.Distance(cam.Position3, origin) * 0.15f
+            : cam.OrthographicHalfHeight * 0.3f;
+
+        bool local3D = EditorSelection.ActiveGizmoSpace == GizmoSpace.Local;
+        var ax = local3D ? selected.transform.Right : Vector3.Right;
+        var ay = local3D ? selected.transform.Up : Vector3.Up;
+        var az = local3D ? selected.transform.Forward : new Vector3(0f, 0f, 1f);
+
+        renderer.DrawLine3D(cam, origin, origin + ax * size, 235, 70, 70, 255, 2f);
+        renderer.DrawLine3D(cam, origin, origin + ay * size, 90, 210, 90, 255, 2f);
+        renderer.DrawLine3D(cam, origin, origin + az * size, 80, 120, 240, 255, 2f);
+    }
+
+    /// <summary>Pyramide (perspective) ou boîte (orthographique) de ce que voit chaque Camera de la scène.</summary>
+    void RenderCameraFrustums3D(Camera editorCam)
+    {
+        var scene = SceneManager.Current;
+        if (scene == null) return;
+
+        foreach (var obj in scene.AllObjects)
+        {
+            var cam = obj.GetComponent<Camera>();
+            if (cam == null || cam == editorCam || !obj.ActiveInHierarchy) continue;
+
+            float aspect = cam.ViewHeight > 0 ? (float)cam.ViewWidth / cam.ViewHeight : 16f / 9f;
+            var position = cam.Position3;
+            var rotation = cam.Rotation3;
+            var right = System.Numerics.Vector3.Transform(System.Numerics.Vector3.UnitX, rotation).ToKore();
+            var up = System.Numerics.Vector3.Transform(System.Numerics.Vector3.UnitY, rotation).ToKore();
+            var forward = System.Numerics.Vector3.Transform(System.Numerics.Vector3.UnitZ, rotation).ToKore();
+
+            const float depth = 1.5f;
+            bool perspective = cam.Projection == CameraProjection.Perspective;
+            float farHalfH = perspective ? depth * MathF.Tan(cam.FieldOfView * 0.5f * Math3D.Deg2Rad) : cam.OrthographicHalfHeight;
+            float nearHalfH = perspective ? 0f : farHalfH;
+
+            Vector3 Corner(float d, float halfH, int sx, int sy) =>
+                position + forward * d + right * (sx * halfH * aspect) + up * (sy * halfH);
+
+            var far = new[] { Corner(depth, farHalfH, -1, 1), Corner(depth, farHalfH, 1, 1), Corner(depth, farHalfH, 1, -1), Corner(depth, farHalfH, -1, -1) };
+            var near = new[] { Corner(0f, nearHalfH, -1, 1), Corner(0f, nearHalfH, 1, 1), Corner(0f, nearHalfH, 1, -1), Corner(0f, nearHalfH, -1, -1) };
+
+            for (int i = 0; i < 4; i++)
+            {
+                renderer.DrawLine3D(editorCam, far[i], far[(i + 1) % 4], 255, 255, 255, 255, 1.5f);
+                renderer.DrawLine3D(editorCam, near[i], far[i], 255, 255, 255, 255, 1.5f);
+                if (!perspective) renderer.DrawLine3D(editorCam, near[i], near[(i + 1) % 4], 255, 255, 255, 255, 1.5f);
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------
+    // Sélection au rayon
+    // ---------------------------------------------------------------
+
+    /// <summary>Rayon (origine, direction normalisée) passant par un pixel du viewport.</summary>
+    static (Vector3 Origin, Vector3 Direction)? ScreenRay(Camera cam, float pixelX, float pixelY)
+    {
+        if (cam.ViewWidth <= 0 || cam.ViewHeight <= 0) return null;
+        if (!Matrix4x4.Invert(cam.ViewProjectionMatrix, out var inverse)) return null;
+
+        float ndcX = pixelX / cam.ViewWidth * 2f - 1f;
+        float ndcY = 1f - pixelY / cam.ViewHeight * 2f;
+
+        // Profondeur 0 (plan proche) et 1 (plan lointain), dans la convention 0..1 du moteur
+        var near = System.Numerics.Vector4.Transform(new System.Numerics.Vector4(ndcX, ndcY, 0f, 1f), inverse);
+        var far = System.Numerics.Vector4.Transform(new System.Numerics.Vector4(ndcX, ndcY, 1f, 1f), inverse);
+        var a = new System.Numerics.Vector3(near.X, near.Y, near.Z) / near.W;
+        var b = new System.Numerics.Vector3(far.X, far.Y, far.Z) / far.W;
+
+        var direction = System.Numerics.Vector3.Normalize(b - a);
+        return (a.ToKore(), direction.ToKore());
+    }
+
+    /// <summary>Intersection rayon - boîte alignée sur les axes locaux, centrée sur l'origine (méthode des dalles). t en unités locales.</summary>
+    static bool RayBox(Vector3 origin, Vector3 direction, Vector3 half, out float t)
+    {
+        float tMin = float.NegativeInfinity, tMax = float.PositiveInfinity;
+        t = 0f;
+
+        for (int axis = 0; axis < 3; axis++)
+        {
+            float o = axis == 0 ? origin.X : axis == 1 ? origin.Y : origin.Z;
+            float d = axis == 0 ? direction.X : axis == 1 ? direction.Y : direction.Z;
+            float h = axis == 0 ? half.X : axis == 1 ? half.Y : half.Z;
+
+            if (MathF.Abs(d) < 1e-8f)
+            {
+                if (o < -h || o > h) return false;   // parallèle à la dalle et à l'extérieur
+                continue;
+            }
+
+            float t1 = (-h - o) / d, t2 = (h - o) / d;
+            if (t1 > t2) (t1, t2) = (t2, t1);
+            tMin = MathF.Max(tMin, t1);
+            tMax = MathF.Min(tMax, t2);
+            if (tMin > tMax) return false;
+        }
+
+        if (tMax < 0f) return false;   // boîte derrière l'origine du rayon
+        t = tMin >= 0f ? tMin : tMax;
+        return true;
+    }
+
+    /// <summary>Distance (monde) de l'origine du rayon au point où il touche la boîte de sélection de l'objet, ou null.</summary>
+    static float? RayHitDistance(GameObject obj, Vector3 origin, Vector3 direction)
+    {
+        var half = LocalPickHalfExtents(obj);
+        if (half == null) return null;
+
+        var world = obj.transform.WorldMatrix;
+        if (!Matrix4x4.Invert(world, out var inverse)) return null;
+
+        // Le rayon est ramené dans le repère local de l'objet : la boîte y est alignée sur les axes
+        var localOrigin = System.Numerics.Vector3.Transform(origin.ToNumerics(), inverse).ToKore();
+        var localDirection = System.Numerics.Vector3.TransformNormal(direction.ToNumerics(), inverse).ToKore();
+
+        if (!RayBox(localOrigin, localDirection, half.Value, out float t)) return null;
+
+        // Distance réelle, dans le monde, jusqu'au point touché
+        var hitLocal = localOrigin + localDirection * t;
+        var hitWorld = System.Numerics.Vector3.Transform(hitLocal.ToNumerics(), world).ToKore();
+        return Vector3.Distance(origin, hitWorld);
+    }
+
+    /// <summary>Sélectionne l'objet le plus proche sous le curseur (maillages et sprites). Clic dans le vide : désélectionne.</summary>
+    void TryPickObject3D(System.Numerics.Vector2 imageScreenPos, System.Numerics.Vector2 imageSize)
+    {
+        var scene = SceneManager.Current;
+        if (scene == null) return;
+
+        var mouse = ImGui.GetIO().MousePos;
+        var ray = ScreenRay(EditorCamera, mouse.X - imageScreenPos.X, mouse.Y - imageScreenPos.Y);
+        if (ray == null) return;
+
+        var (origin, direction) = ray.Value;
+        GameObject? best = null;
+        float bestDistance = float.PositiveInfinity;
+
+        foreach (var obj in scene.AllObjects)
+        {
+            if (!obj.ActiveInHierarchy || obj.GetComponent<UIElement>() != null) continue;
+
+            float? distance = RayHitDistance(obj, origin, direction);
+            if (distance != null && distance.Value < bestDistance)
+            {
+                bestDistance = distance.Value;
+                best = obj;
+            }
+        }
+
+        EditorSelection.Selected = best;
+    }
+}

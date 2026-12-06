@@ -46,7 +46,7 @@ partial class EditorWindow
     /// si l'icône n'a pas été trouvée par EditorIcons — évite un bouton vide
     /// et invisible si un .png manque dans Editor/Icons/.
     /// </summary>
-    
+
 
     static readonly (string Key, string Action)[] Shortcuts =
     {
@@ -55,6 +55,10 @@ partial class EditorWindow
         ("W", "Move Gizmo"),
         ("E", "Rotate Gizmo"),
         ("R", "Scale Gizmo"),
+        ("F", "Frame Selected"),
+        ("Alt + LMB (3D)", "Orbit"),
+        ("RMB + WASD/QE (3D)", "Fly"),
+        ("MMB (3D)", "Pan"),
     };
 
     private void HandleShortcuts(ImGuiIOPtr io)
@@ -70,9 +74,14 @@ partial class EditorWindow
         }
         else
         {
+            // Vue 3D en vol libre (clic droit maintenu) : W A S D E Q servent à déplacer la caméra
+            if (scenePanel?.IsFlying == true) return;
+
             if (ImGui.IsKeyPressed(ImGuiKey.W)) EditorSelection.ActiveGizmoMode = GizmoMode.Move; // Change the selection gizmo to 'Move'
             if (ImGui.IsKeyPressed(ImGuiKey.E)) EditorSelection.ActiveGizmoMode = GizmoMode.Rotate; // Change the selection gizmo to 'Rotate'
             if (ImGui.IsKeyPressed(ImGuiKey.R)) EditorSelection.ActiveGizmoMode = GizmoMode.Scale; // Change the selection gizmo to 'Scale'
+
+            if (ImGui.IsKeyPressed(ImGuiKey.F)) scenePanel?.FocusSelected();
         }
     }
 
