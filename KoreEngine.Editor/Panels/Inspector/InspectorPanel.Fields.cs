@@ -24,6 +24,7 @@ partial class InspectorPanel
             case StringField sf: DrawStringDescriptor(sf, baseId); break;
             case EnumField ef: DrawEnumDescriptor(ef, baseId); break;
             case Vector2Field v2f: DrawVector2Descriptor(v2f, baseId); break;
+            case Vector3Field v3f: DrawVector3Descriptor(v3f, baseId); break;
             case TextureField texF: DrawTextureDescriptor(texF, baseId); break;
             case ColorField colF: DrawColorDescriptor(colF, baseId); break;
             case AudioClipField aucf: DrawAudioClipDescriptor(aucf, baseId); break;
@@ -132,6 +133,18 @@ partial class InspectorPanel
             }
 
             if (changed) v2f.Set?.Invoke(new Vector2(vector.X, vector.Y));   // avant : Set était appelé à chaque frame, même sans modification
+        });
+    }
+
+    static void DrawVector3Descriptor(Vector3Field v3f, string baseId)
+    {
+        Vector3 v = v3f.Get();
+
+        var vector = new System.Numerics.Vector3(v.X, v.Y, v.Z);
+        DrawField(v3f.Label, () =>
+        {
+            if (ImGui.DragFloat3($"##{baseId}", ref vector, v3f.Speed))
+                v3f.Set?.Invoke(new Vector3(vector.X, vector.Y, vector.Z));
         });
     }
 

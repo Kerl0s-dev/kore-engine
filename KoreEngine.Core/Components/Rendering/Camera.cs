@@ -2,8 +2,24 @@
 
 namespace KoreEngine;
 
+public enum CameraProjection
+{
+    Orthographic = 0,
+    Perspective = 1
+}
+
 public class Camera : Component
 {
+    /// <summary>Orthographique (2D, par défaut) ou perspective (3D).</summary>
+    public CameraProjection Projection = CameraProjection.Orthographic;
+
+    /// <summary>Champ de vision vertical en degrés (projection perspective).</summary>
+    [Range(1f, 179f)] public float FieldOfView = 60f;
+
+    /// <summary>Plans de découpe : distance minimale et maximale visibles, en unités monde (axe avant de la caméra).</summary>
+    public float NearClip = 0.1f;
+    public float FarClip = 1000f;
+
     /// <summary>Demi-hauteur visible en unités monde, comme l'Orthographic Size de Unity (5.4 = 1080 px à 100 px/unité).</summary>
     [Range(0.1f, 100f)] public float OrthographicSize = 5.4f;
 
@@ -30,14 +46,16 @@ public class Camera : Component
         set => explicitZoom = value;
     }
 
-    protected float _rotation;
+    /// <summary>Rotation d'une caméra sans GameObject (éditeur), en degrés : X = tangage, Y = lacet, Z = roulis.</summary>
+    protected Vector3 _euler;
+
     public virtual float Rotation
     {
-        get => gameObject != null ? gameObject.transform.WorldRotation : _rotation;
+        get => gameObject != null ? gameObject.transform.WorldRotation : _euler.Z;
         set
         {
             if (gameObject != null) gameObject.transform.Rotation = value;
-            else _rotation = value;
+            else _euler.Z = value;
         }
     }
 
@@ -46,17 +64,81 @@ public class Camera : Component
 
     public Color Color;
 
-    protected Vector2 _position;
+    /// <summary>Position d'une caméra sans GameObject (éditeur), en unités monde.</summary>
+    protected Vector3 _position3;
 
     public virtual Vector2 Position
     {
-        get => gameObject != null ? gameObject.transform.WorldPosition : _position;
+        get => gameObject != null ? gameObject.transform.WorldPosition : new Vector2(_position3.X, _position3.Y);
         set
         {
             if (gameObject != null) gameObject.transform.Position = value;
-            else _position = value;
+            else { _position3.X = value.X; _position3.Y = value.Y; }
         }
     }
+
+    // ---------------------------------------------------------------
+    // 3D : position, orientation, matrices (repère main gauche, Y vers le haut, la caméra regarde vers +Z)
+    // ---------------------------------------------------------------
+
+    public virtual Vector3 Position3
+    {
+        get => gameObject != null ? gameObject.transform.WorldPosition3 : _position3;
+        set
+        {
+            if (gameObject != null) gameObject.transform.LocalPosition = value;
+            else _position3 = value;
+        }
+    }
+
+    /// <summary>Angles d'Euler monde (degrés).</summary>
+    public virtual Vector3 EulerAngles
+    {
+        get => gameObject != null ? gameObject.transform.WorldEulerAngles : _euler;
+        set
+        {
+            if (gameObject != null) gameObject.transform.LocalEulerAngles = value;
+            else _euler = value;
+        }
+    }
+
+    public Quaternion Rotation3 => Math3D.EulerToQuaternion(EulerAngles);
+
+    /// <summary>Demi-hauteur visible en unités monde (projection orthographique) : suit le Zoom des caméras d'outils.</summary>
+    public float OrthographicHalfHeight =>
+        ViewHeight > 0 && Zoom > 0f ? ViewHeight / (2f * Zoom * Renderer.PixelsPerUnit) : OrthographicSize;
+
+    /// <summary>Monde -> caméra. Même résultat que WorldToScreen pour une caméra orthographique sans rotation.</summary>
+    public Matrix4x4 ViewMatrix
+    {
+        get
+        {
+            var rotation = Rotation3;
+            var position = Position3.ToNumerics();
+            var forward = System.Numerics.Vector3.Transform(System.Numerics.Vector3.UnitZ, rotation);
+            var up = System.Numerics.Vector3.Transform(System.Numerics.Vector3.UnitY, rotation);
+            return Matrix4x4.CreateLookAtLeftHanded(position, position + forward, up);
+        }
+    }
+
+    /// <summary>Caméra -> écran (profondeur 0..1).</summary>
+    public Matrix4x4 ProjectionMatrix
+    {
+        get
+        {
+            float aspect = ViewHeight > 0 ? (float)ViewWidth / ViewHeight : 1f;
+
+            if (Projection == CameraProjection.Perspective)
+                return Matrix4x4.CreatePerspectiveFieldOfViewLeftHanded(
+                    FieldOfView * Math3D.Deg2Rad, aspect, MathF.Max(NearClip, 0.001f), MathF.Max(FarClip, NearClip + 0.01f));
+
+            // Orthographique : le plan proche est derrière la caméra pour que les objets à Z < 0 restent visibles
+            float halfHeight = OrthographicHalfHeight;
+            return Matrix4x4.CreateOrthographicLeftHanded(2f * halfHeight * aspect, 2f * halfHeight, -FarClip, FarClip);
+        }
+    }
+
+    public Matrix4x4 ViewProjectionMatrix => ViewMatrix * ProjectionMatrix;
 
     static Camera? main;
     public static Camera Main

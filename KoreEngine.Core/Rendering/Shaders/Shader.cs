@@ -4,10 +4,10 @@ using SDL3;
 namespace KoreEngine;
 
 /// <summary>
-/// Fragment shader HLSL compilé à l'exécution (SDL_shadercross) et enveloppé dans un
-/// SDL_GPURenderState, utilisable avec Renderer.SetShader(). Exige le driver de rendu "gpu".
+/// Fragment shader HLSL compilé à l'exécution (SDL_shadercross) et enveloppé dans des pipelines SDL_GPU
+/// (vertex shader du SpriteBatch + ce fragment shader), utilisable avec Renderer.SetShader().
 ///
-/// Convention (celle de SDL pour les shaders de SDL_Renderer) : point d'entrée "main",
+/// Convention (inchangée) : point d'entrée "main",
 ///   Texture2D u_texture : register(t0, space2);   // texture dessinée
 ///   SamplerState u_sampler : register(s0, space2);
 ///   cbuffer Params : register(b0, space3) { ... }  // uniforms (optionnel)
@@ -15,53 +15,24 @@ namespace KoreEngine;
 /// </summary>
 public sealed class Shader : IDisposable
 {
-    [StructLayout(LayoutKind.Sequential)]
-    struct RenderStateCreateInfo
-    {
-        public IntPtr FragmentShader;
-        public int NumSamplerBindings;
-        public IntPtr SamplerBindings;
-        public int NumStorageTextures;
-        public IntPtr StorageTextures;
-        public int NumStorageBuffers;
-        public IntPtr StorageBuffers;
-        public uint Props;
-    }
-
-    static bool crossInitialized;
-    static bool loggedDriver;
-
-    /// <summary>Compile un fragment shader HLSL (point d'entrée "main") en SPIR-V ou en DXIL. Buffer à libérer avec SDL.Free.</summary>
-    static IntPtr CompileHlsl(string source, string includeDir, bool dxil, out UIntPtr size)
-    {
-        IntPtr srcPtr = Marshal.StringToCoTaskMemUTF8(source);
-        IntPtr entryPtr = Marshal.StringToCoTaskMemUTF8("main");
-        IntPtr dirPtr = Marshal.StringToCoTaskMemUTF8(includeDir);
-        try
-        {
-            var info = new ShaderCross.HLSLInfo
-            {
-                Source = srcPtr,
-                Entrypoint = entryPtr,
-                IncludeDir = dirPtr,
-                Defines = IntPtr.Zero,
-                ShaderStage = ShaderCross.ShaderStage.Fragment,
-                Props = 0
-            };
-            return dxil
-                ? ShaderCross.CompileDXILFromHLSL(in info, out size)
-                : ShaderCross.CompileSPIRVFromHLSL(ref info, out size);
-        }
-        finally
-        {
-            Marshal.FreeCoTaskMem(srcPtr);
-            Marshal.FreeCoTaskMem(entryPtr);
-            Marshal.FreeCoTaskMem(dirPtr);
-        }
-    }
-
     public string SourcePath { get; }
-    public IntPtr State { get; private set; }
+
+    /// <summary>Pipeline avec mélange alpha (sprites).</summary>
+    public IntPtr Pipeline { get; private set; }
+
+    /// <summary>Pipeline sans mélange (post-processing), créé à la demande.</summary>
+    public IntPtr OpaquePipeline
+    {
+        get
+        {
+            if (opaquePipeline == IntPtr.Zero && gpuShader != IntPtr.Zero)
+                opaquePipeline = batch.CreatePipeline(gpuShader, blend: false);
+            return opaquePipeline;
+        }
+    }
+
+    /// <summary>Dernières valeurs envoyées par SetUniforms (instantané immuable, null si le shader n'a pas de paramètres).</summary>
+    public float[]? CurrentUniforms { get; private set; }
 
     /// <summary>Nombre de uniform buffers déclarés par le shader (réflexion SPIR-V).</summary>
     public int NumUniformBuffers { get; }
@@ -70,71 +41,52 @@ public sealed class Shader : IDisposable
     public IReadOnlyList<ShaderParam> Params { get; }
 
     readonly IntPtr device;
+    readonly SpriteBatch batch;
     IntPtr gpuShader;
-    IntPtr uniformBuffer;
-    readonly int uniformBytes;
+    IntPtr opaquePipeline;
+    readonly int uniformFloats;
 
-    Shader(string sourcePath, IntPtr device, IntPtr gpuShader, IntPtr state, int numUniformBuffers, IReadOnlyList<ShaderParam> parameters)
+    Shader(string sourcePath, IntPtr device, SpriteBatch batch, IntPtr gpuShader, IntPtr pipeline,
+        int numUniformBuffers, IReadOnlyList<ShaderParam> parameters)
     {
         SourcePath = sourcePath;
         this.device = device;
+        this.batch = batch;
         this.gpuShader = gpuShader;
-        State = state;
+        Pipeline = pipeline;
         NumUniformBuffers = numUniformBuffers;
         Params = parameters;
 
         // Le compilateur supprime le cbuffer si aucun paramètre n'est lu : dans ce cas rien à envoyer.
         if (numUniformBuffers > 0 && parameters.Count > 0)
-        {
-            uniformBytes = parameters.Count * 16;
-            uniformBuffer = Marshal.AllocHGlobal(uniformBytes);
-        }
+            uniformFloats = parameters.Count * 4; // 16 octets par paramètre
     }
 
     /// <summary>
-    /// Envoie les valeurs des paramètres (voir ShaderParams.Pack) pour les prochains draws.
-    /// SDL lit ces données au moment du flush, donc l'appelant doit flusher avant de changer les valeurs.
+    /// Enregistre les valeurs des paramètres (voir ShaderParams.Pack) pour les prochains Renderer.SetShader.
+    /// Chaque appel qui change les valeurs produit un nouveau tableau : les quads déjà en attente gardent les leurs,
+    /// il n'y a donc plus besoin de flusher entre deux sprites aux paramètres différents.
     /// </summary>
     public void SetUniforms(float[] packed)
     {
-        if (uniformBuffer == IntPtr.Zero || State == IntPtr.Zero) return;
+        if (uniformFloats == 0 || Pipeline == IntPtr.Zero) return;
 
-        var buffer = new float[uniformBytes / 4];
-        Array.Copy(packed, buffer, Math.Min(packed.Length, buffer.Length));
-        Marshal.Copy(buffer, 0, uniformBuffer, buffer.Length);
-        SDL.SetGPURenderStateFragmentUniforms(State, 0, uniformBuffer, (uint)uniformBytes);
+        var values = new float[uniformFloats];
+        Array.Copy(packed, values, Math.Min(packed.Length, values.Length));
+
+        // Mêmes valeurs qu'avant : on garde le même tableau, ce qui permet au batch de fusionner les runs.
+        if (CurrentUniforms != null && CurrentUniforms.AsSpan().SequenceEqual(values)) return;
+
+        CurrentUniforms = values;
     }
 
-    /// <summary>Compile le fichier .hlsl. Retourne null (erreur loguée) en cas d'échec ou sans driver "gpu".</summary>
+    /// <summary>Compile le fichier .hlsl. Retourne null (erreur loguée) en cas d'échec.</summary>
     public static Shader? Load(Renderer renderer, string path)
     {
-        if (!renderer.IsGpu)
-        {
-            Logger.Warning($"[Shader] '{path}' ignoré : le driver de rendu actif est '{renderer.DriverName}' (il faut 'gpu').");
-            return null;
-        }
-
         string file = TextureCache.Resolve(path);
         if (!File.Exists(file))
         {
             Logger.Error($"[Shader] Fichier introuvable : {path}");
-            return null;
-        }
-
-        if (!crossInitialized)
-        {
-            if (!ShaderCross.Init())
-            {
-                Logger.Error($"[Shader] ShaderCross.Init a échoué : {SDL.GetError()}");
-                return null;
-            }
-            crossInitialized = true;
-        }
-
-        IntPtr device = SDL.GetGPURendererDevice(renderer.Handle);
-        if (device == IntPtr.Zero)
-        {
-            Logger.Error($"[Shader] Pas de device GPU sur le renderer : {SDL.GetError()}");
             return null;
         }
 
@@ -144,132 +96,40 @@ public sealed class Shader : IDisposable
         string hlslSource = parsed.FinalHlslSource;
         string includeDir = Path.GetDirectoryName(file) ?? "";
 
-        // 1. HLSL -> SPIR-V (réflexion des ressources, et bytecode du backend Vulkan)
-        IntPtr spirv = CompileHlsl(hlslSource, includeDir, dxil: false, out UIntPtr size);
-        if (spirv == IntPtr.Zero)
+        IntPtr device = renderer.Gpu.Device;
+        var batch = renderer.Batch;
+
+        IntPtr gpuShader;
+        uint numSamplers, numUniformBuffers;
+        try
         {
-            Logger.Error($"[Shader] Compilation HLSL de '{path}' : {SDL.GetError()}", file);
+            (gpuShader, numSamplers, numUniformBuffers) =
+                GpuShaderCompiler.FromHLSLNative(device, hlslSource, "main", ShaderCross.ShaderStage.Fragment, includeDir);
+        }
+        catch (Exception ex)
+        {
+            Logger.Error($"[Shader] Compilation de '{path}' : {ex.Message}", file);
             return null;
         }
 
-        try
+        IntPtr pipeline = batch.CreatePipeline(gpuShader, blend: true);
+        if (pipeline == IntPtr.Zero)
         {
-            // 2. Réflexion : nombre de samplers / uniform buffers déclarés par le shader
-            IntPtr metaPtr = ShaderCross.ReflectGraphicsSPIRV(spirv, size, 0);
-            if (metaPtr == IntPtr.Zero)
-            {
-                Logger.Error($"[Shader] Réflexion de '{path}' : {SDL.GetError()}", file);
-                return null;
-            }
-            var resources = Marshal.PtrToStructure<ShaderCross.GraphicsShaderMetadata>(metaPtr).ResourceInfo;
-            SDL.Free(metaPtr);
-
-            // 3. Shader GPU selon le format du backend.
-            //    D3D12 (DXIL) : on compile le HLSL directement en DXIL, comme les shaders natifs de SDL.
-            //    Passer par SPIR-V -> HLSL -> DXIL renomme les sémantiques d'interface (TEXCOORD0/1 au lieu
-            //    de COLOR0/TEXCOORD0) et ne correspond plus à la sortie du vertex shader de SDL.
-            var formats = SDL.GetGPUShaderFormats(device);
-            if (!loggedDriver)
-            {
-                loggedDriver = true;
-                Logger.Log($"[Shader] Device GPU : {SDL.GetGPUDeviceDriver(device)} (formats : {formats})");
-            }
-
-            IntPtr gpuShader;
-            if ((formats & SDL.GPUShaderFormat.DXIL) != 0)
-            {
-                IntPtr dxil = CompileHlsl(hlslSource, includeDir, dxil: true, out UIntPtr dxilSize);
-                if (dxil == IntPtr.Zero)
-                {
-                    Logger.Error($"[Shader] Compilation DXIL de '{path}' : {SDL.GetError()}", file);
-                    return null;
-                }
-
-                IntPtr entry = Marshal.StringToCoTaskMemUTF8("main");
-                try
-                {
-                    var ci = new SDL.GPUShaderCreateInfo
-                    {
-                        CodeSize = dxilSize,
-                        Code = dxil,
-                        _entrypoint = entry,
-                        Format = SDL.GPUShaderFormat.DXIL,
-                        Stage = SDL.GPUShaderStage.Fragment,
-                        NumSamplers = resources.NumSamplers,
-                        NumStorageTextures = resources.NumStorageTextures,
-                        NumStorageBuffers = resources.NumStorageBuffers,
-                        NumUniformBuffers = resources.NumUniformBuffers,
-                        Props = 0
-                    };
-                    gpuShader = SDL.CreateGPUShader(device, in ci);
-                }
-                finally
-                {
-                    Marshal.FreeCoTaskMem(entry);
-                    SDL.Free(dxil);
-                }
-            }
-            else
-            {
-                IntPtr spvEntry = Marshal.StringToCoTaskMemUTF8("main");
-                try
-                {
-                    var spvInfo = new ShaderCross.SPIRVInfo
-                    {
-                        ByteCode = spirv,
-                        ByteCodeSize = size,
-                        Entrypoint = spvEntry,
-                        ShaderStage = ShaderCross.ShaderStage.Fragment,
-                        Props = 0
-                    };
-                    gpuShader = ShaderCross.CompileGraphicsShaderFromSPIRV(device, ref spvInfo, ref resources, 0);
-                }
-                finally
-                {
-                    Marshal.FreeCoTaskMem(spvEntry);
-                }
-            }
-
-            if (gpuShader == IntPtr.Zero)
-            {
-                Logger.Error($"[Shader] Création du shader GPU '{path}' : {SDL.GetError()}", file);
-                return null;
-            }
-
-            // 4. Render state utilisable avec SDL_SetGPURenderState
-            var createInfo = new RenderStateCreateInfo { FragmentShader = gpuShader };
-            IntPtr infoPtr = Marshal.AllocHGlobal(Marshal.SizeOf<RenderStateCreateInfo>());
-            IntPtr state;
-            try
-            {
-                Marshal.StructureToPtr(createInfo, infoPtr, false);
-                state = SDL.CreateGPURenderState(renderer.Handle, infoPtr);
-            }
-            finally
-            {
-                Marshal.FreeHGlobal(infoPtr);
-            }
-
-            if (state == IntPtr.Zero)
-            {
-                Logger.Error($"[Shader] Création du render state '{path}' : {SDL.GetError()}", file);
-                SDL.ReleaseGPUShader(device, gpuShader);
-                return null;
-            }
-
-            Logger.Log($"[Shader] '{path}' prêt : {resources.NumSamplers} sampler(s), {resources.NumUniformBuffers} uniform buffer(s), {shaderParams.Count} paramètre(s), format {((formats & SDL.GPUShaderFormat.DXIL) != 0 ? "DXIL" : "SPIR-V/MSL")}");
-            return new Shader(path, device, gpuShader, state, (int)resources.NumUniformBuffers, shaderParams);
+            Logger.Error($"[Shader] Création du pipeline '{path}' : {SDL.GetError()}", file);
+            SDL.ReleaseGPUShader(device, gpuShader);
+            return null;
         }
-        finally
-        {
-            SDL.Free(spirv);
-        }
+
+        var formats = SDL.GetGPUShaderFormats(device);
+        Logger.Log($"[Shader] '{path}' prêt : {numSamplers} sampler(s), {numUniformBuffers} uniform buffer(s), {shaderParams.Count} paramètre(s), format {((formats & SDL.GPUShaderFormat.DXIL) != 0 ? "DXIL" : "SPIR-V/MSL")}");
+        return new Shader(path, device, batch, gpuShader, pipeline, (int)numUniformBuffers, shaderParams);
     }
 
     public void Dispose()
     {
-        if (State != IntPtr.Zero) { SDL.DestroyGPURenderState(State); State = IntPtr.Zero; }
+        if (Pipeline != IntPtr.Zero) { SDL.ReleaseGPUGraphicsPipeline(device, Pipeline); Pipeline = IntPtr.Zero; }
+        if (opaquePipeline != IntPtr.Zero) { SDL.ReleaseGPUGraphicsPipeline(device, opaquePipeline); opaquePipeline = IntPtr.Zero; }
         if (gpuShader != IntPtr.Zero) { SDL.ReleaseGPUShader(device, gpuShader); gpuShader = IntPtr.Zero; }
-        if (uniformBuffer != IntPtr.Zero) { Marshal.FreeHGlobal(uniformBuffer); uniformBuffer = IntPtr.Zero; }
+        CurrentUniforms = null;
     }
 }

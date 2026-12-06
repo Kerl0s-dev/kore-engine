@@ -1,4 +1,4 @@
-using ImGuiNET;
+﻿using ImGuiNET;
 
 namespace KoreEngine;
 
@@ -73,8 +73,6 @@ partial class EditorWindow
             if (ImGui.IsKeyPressed(ImGuiKey.W)) EditorSelection.ActiveGizmoMode = GizmoMode.Move; // Change the selection gizmo to 'Move'
             if (ImGui.IsKeyPressed(ImGuiKey.E)) EditorSelection.ActiveGizmoMode = GizmoMode.Rotate; // Change the selection gizmo to 'Rotate'
             if (ImGui.IsKeyPressed(ImGuiKey.R)) EditorSelection.ActiveGizmoMode = GizmoMode.Scale; // Change the selection gizmo to 'Scale'
-
-            if (ImGui.IsKeyPressed(ImGuiKey.F) && EditorSelection.Selected != null) scenePanel?.FocusOn(EditorSelection.Selected.transform.WorldPosition);
         }
     }
 

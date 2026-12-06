@@ -1,4 +1,4 @@
-﻿using System.Runtime.InteropServices;
+using System.Runtime.InteropServices;
 using SDL3;
 
 namespace KoreEngine;
@@ -22,6 +22,8 @@ public sealed unsafe class SpriteBatch : IDisposable
     struct Run
     {
         public IntPtr Texture;
+        public IntPtr Pipeline;      // Zero = pipeline par défaut
+        public float[]? Uniforms;    // uniforms du fragment shader (null = aucun)
         public int FirstQuad;
         public int QuadCount;
     }
@@ -47,8 +49,8 @@ public sealed unsafe class SpriteBatch : IDisposable
         struct VSOutput
         {
             float4 Pos : SV_Position;
+            float4 Col : COLOR0;
             float2 UV  : TEXCOORD0;
-            float4 Col : TEXCOORD1;
         };
 
         VSOutput main(VSInput input)
@@ -67,8 +69,8 @@ public sealed unsafe class SpriteBatch : IDisposable
         struct PSInput
         {
             float4 Pos : SV_Position;
+            float4 Col : COLOR0;
             float2 UV  : TEXCOORD0;
-            float4 Col : TEXCOORD1;
         };
 
         float4 main(PSInput input) : SV_Target0
@@ -83,6 +85,11 @@ public sealed unsafe class SpriteBatch : IDisposable
     int quadCount;
 
     IntPtr pipeline, vertexBuffer, indexBuffer, transferBuffer;
+    IntPtr vertexShader; // gardé vivant : les pipelines des shaders utilisateur le réutilisent
+
+    // État courant (shader utilisateur) appliqué aux prochains quads
+    IntPtr currentPipeline;
+    float[]? currentUniforms;
     readonly GpuTexture white;
 
     public bool HasQuads => quadCount > 0;
@@ -96,21 +103,34 @@ public sealed unsafe class SpriteBatch : IDisposable
         this.ctx = ctx;
         white = GpuTexture.FromRgba(ctx, [255, 255, 255, 255], 1, 1, pixelArt: true);
 
-        CreatePipeline();
+        CreateDefaultPipeline();
         CreateBuffers();
     }
 
-    void CreatePipeline()
+    void CreateDefaultPipeline()
     {
-        IntPtr vs = GpuShaderCompiler.FromHLSL(ctx.Device, VertexShaderHLSL, "main", ShaderCross.ShaderStage.Vertex);
-        IntPtr fs = GpuShaderCompiler.FromHLSL(ctx.Device, FragmentShaderHLSL, "main", ShaderCross.ShaderStage.Fragment);
+        vertexShader = GpuShaderCompiler.FromHLSLNative(ctx.Device, VertexShaderHLSL, "main", ShaderCross.ShaderStage.Vertex).Shader;
+        IntPtr fs = GpuShaderCompiler.FromHLSLNative(ctx.Device, FragmentShaderHLSL, "main", ShaderCross.ShaderStage.Fragment).Shader;
 
+        pipeline = CreatePipeline(fs, blend: true);
+        SDL.ReleaseGPUShader(ctx.Device, fs);
+
+        if (pipeline == IntPtr.Zero)
+            throw new Exception($"Pipeline SpriteBatch impossible à créer : {SDL.GetError()}");
+    }
+
+    /// <summary>
+    /// Pipeline = vertex shader du batch + un fragment shader (par défaut ou utilisateur).
+    /// blend = false pour le post-processing : le shader écrit directement chaque pixel de la cible.
+    /// </summary>
+    public IntPtr CreatePipeline(IntPtr fragmentShader, bool blend)
+    {
         var colorTarget = new SDL.GPUColorTargetDescription
         {
             Format = ctx.SwapchainFormat, // les render targets utilisent le même format que la swapchain
             BlendState = new SDL.GPUColorTargetBlendState
             {
-                EnableBlend = true,
+                EnableBlend = blend,
                 SrcColorBlendFactor = SDL.GPUBlendFactor.SrcAlpha,
                 DstColorBlendFactor = SDL.GPUBlendFactor.OneMinusSrcAlpha,
                 ColorBlendOp = SDL.GPUBlendOp.Add,
@@ -138,8 +158,8 @@ public sealed unsafe class SpriteBatch : IDisposable
         {
             var info = new SDL.GPUGraphicsPipelineCreateInfo
             {
-                VertexShader = vs,
-                FragmentShader = fs,
+                VertexShader = vertexShader,
+                FragmentShader = fragmentShader,
                 PrimitiveType = SDL.GPUPrimitiveType.TriangleList,
                 VertexInputState = new SDL.GPUVertexInputState
                 {
@@ -161,14 +181,8 @@ public sealed unsafe class SpriteBatch : IDisposable
                 }
             };
 
-            pipeline = SDL.CreateGPUGraphicsPipeline(ctx.Device, in info);
+            return SDL.CreateGPUGraphicsPipeline(ctx.Device, in info);
         }
-
-        SDL.ReleaseGPUShader(ctx.Device, vs);
-        SDL.ReleaseGPUShader(ctx.Device, fs);
-
-        if (pipeline == IntPtr.Zero)
-            throw new Exception($"Pipeline SpriteBatch impossible à créer : {SDL.GetError()}");
     }
 
     void CreateBuffers()
@@ -228,6 +242,17 @@ public sealed unsafe class SpriteBatch : IDisposable
     }
 
     /// <summary>
+    /// Shader utilisateur appliqué aux quads suivants (pipeline Zero = shader par défaut).
+    /// Les uniforms sont capturés par référence : Shader.SetUniforms fournit un nouveau tableau quand les valeurs changent,
+    /// ce qui coupe le run et évite tout flush forcé entre deux sprites aux paramètres différents.
+    /// </summary>
+    public void SetState(IntPtr customPipeline, float[]? uniforms)
+    {
+        currentPipeline = customPipeline;
+        currentUniforms = uniforms;
+    }
+
+    /// <summary>
     /// Ajoute un quad. Sommets dans l'ordre : haut-gauche, haut-droit, bas-gauche, bas-droit
     /// (coordonnées en pixels de la cible). Le draw sera fait avec la texture donnée.
     /// </summary>
@@ -239,14 +264,16 @@ public sealed unsafe class SpriteBatch : IDisposable
         if (IsFull) return; // l'appelant (Renderer) flush avant d'arriver ici
 
         // Même texture que le quad précédent : on prolonge le run, sinon nouveau draw call.
-        if (runCount > 0 && runs[runCount - 1].Texture == texture)
+        if (runCount > 0 && runs[runCount - 1].Texture == texture
+            && runs[runCount - 1].Pipeline == currentPipeline
+            && ReferenceEquals(runs[runCount - 1].Uniforms, currentUniforms))
         {
             runs[runCount - 1].QuadCount++;
         }
         else
         {
             if (runCount == runs.Length) Array.Resize(ref runs, runs.Length * 2);
-            runs[runCount++] = new Run { Texture = texture, FirstQuad = quadCount, QuadCount = 1 };
+            runs[runCount++] = new Run { Texture = texture, Pipeline = currentPipeline, Uniforms = currentUniforms, FirstQuad = quadCount, QuadCount = 1 };
         }
 
         int i = quadCount * 4;
@@ -296,7 +323,7 @@ public sealed unsafe class SpriteBatch : IDisposable
         };
         var pass = SDL.BeginGPURenderPass(cmdBuf, [target], 1, IntPtr.Zero);
 
-        SDL.BindGPUGraphicsPipeline(pass, pipeline);
+        IntPtr bound = IntPtr.Zero;
         SDL.BindGPUVertexBuffers(pass, 0, [new SDL.GPUBufferBinding { Buffer = vertexBuffer, Offset = 0 }], 1);
         SDL.BindGPUIndexBuffer(pass, new SDL.GPUBufferBinding { Buffer = indexBuffer, Offset = 0 },
             SDL.GPUIndexElementSize.IndexElementSize16Bit);
@@ -307,12 +334,33 @@ public sealed unsafe class SpriteBatch : IDisposable
             2f * scale / targetWidth, -2f * scale / targetHeight,
             -1f, 1f
         };
-        SDL.PushGPUVertexUniformData(cmdBuf, 0, (IntPtr)scaleTranslate, 16);
+        IntPtr pushedFor = IntPtr.Zero;
 
         for (int i = 0; i < runCount; i++)
         {
             var tex = GpuTexture.FromHandle(runs[i].Texture);
             if (tex == null) continue; // texture détruite entre-temps : on saute ce run
+
+            IntPtr wanted = runs[i].Pipeline != IntPtr.Zero ? runs[i].Pipeline : pipeline;
+            if (wanted != bound)
+            {
+                SDL.BindGPUGraphicsPipeline(pass, wanted);
+                bound = wanted;
+            }
+
+            // Les uniforms vertex (slot 0) sont propres au pipeline lié : on les repousse à chaque changement
+            if (pushedFor != wanted)
+            {
+                SDL.PushGPUVertexUniformData(cmdBuf, 0, (IntPtr)scaleTranslate, 16);
+                pushedFor = wanted;
+            }
+
+            var uniforms = runs[i].Uniforms;
+            if (uniforms != null && uniforms.Length > 0)
+            {
+                fixed (float* u = uniforms)
+                    SDL.PushGPUFragmentUniformData(cmdBuf, 0, (IntPtr)u, (uint)(uniforms.Length * sizeof(float)));
+            }
 
             SDL.BindGPUFragmentSamplers(pass, 0,
                 [new SDL.GPUTextureSamplerBinding { Texture = tex.Handle, Sampler = tex.Sampler }], 1);
@@ -329,10 +377,11 @@ public sealed unsafe class SpriteBatch : IDisposable
     {
         var device = ctx.Device;
         if (pipeline != IntPtr.Zero) SDL.ReleaseGPUGraphicsPipeline(device, pipeline);
+        if (vertexShader != IntPtr.Zero) SDL.ReleaseGPUShader(device, vertexShader);
         if (vertexBuffer != IntPtr.Zero) SDL.ReleaseGPUBuffer(device, vertexBuffer);
         if (indexBuffer != IntPtr.Zero) SDL.ReleaseGPUBuffer(device, indexBuffer);
         if (transferBuffer != IntPtr.Zero) SDL.ReleaseGPUTransferBuffer(device, transferBuffer);
-        pipeline = vertexBuffer = indexBuffer = transferBuffer = IntPtr.Zero;
+        pipeline = vertexShader = vertexBuffer = indexBuffer = transferBuffer = IntPtr.Zero;
         white.Dispose();
     }
 }

@@ -233,6 +233,25 @@ public class HierarchyPanel
         if (ImGui.MenuItem("Particle System"))
             CreatePredefined("Particle System", scene, parent);
 
+        if (ImGui.MenuItem("Light"))
+            CreatePredefined("Light", scene, parent);
+
+        ImGui.Separator();
+
+        if (ImGui.BeginMenu("Mesh"))
+        {
+            if (ImGui.MenuItem("Cube"))
+                CreatePredefined("Mesh Cube", scene, parent);
+            if (ImGui.MenuItem("Sphere"))
+                CreatePredefined("Mesh Sphere", scene, parent);
+            if (ImGui.MenuItem("Plane"))
+                CreatePredefined("Mesh Plane", scene, parent);
+            if (ImGui.MenuItem("Cylinder"))
+                CreatePredefined("Mesh Cylinder", scene, parent);
+
+            ImGui.EndMenu();
+        }
+
         ImGui.Separator();
 
         if (ImGui.BeginMenu("UI"))
@@ -308,6 +327,34 @@ public class HierarchyPanel
                 new SpriteRenderer()
                 {
                     TexturePath = "Packages/Sprites/default-square.png"
+                }
+            ),
+
+            "Mesh Cube" => CreateWithComponents("Cube",
+                new MeshRenderer()
+                {
+                    Mesh = PrimitiveMesh.Cube
+                }
+            ),
+
+            "Mesh Sphere" => CreateWithComponents("Sphere",
+                new MeshRenderer()
+                {
+                    Mesh = PrimitiveMesh.Sphere
+                }
+            ),
+
+            "Mesh Plane" => CreateWithComponents("Plane",
+                new MeshRenderer()
+                {
+                    Mesh = PrimitiveMesh.Plane
+                }
+            ),
+
+            "Mesh Cylinder" => CreateWithComponents("Cylinder",
+                new MeshRenderer()
+                {
+                    Mesh = PrimitiveMesh.Cylinder
                 }
             ),
 

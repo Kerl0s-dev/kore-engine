@@ -255,9 +255,9 @@ public static class ScriptCompiler
             return false;
         }
 
+        // Écriture du .dll compilé pour le Player
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outputDll))!);
         File.WriteAllBytes(outputDll, dll.ToArray());
-        File.WriteAllBytes(Path.ChangeExtension(outputDll, ".pdb"), pdb.ToArray());
         return true;
     }
 }

@@ -13,12 +13,7 @@ public static class BuildService
 {
     public static bool IsBuilding { get; private set; }
 
-    public static void Build(
-        string projectPath,
-        string projectName,
-        PlayerSource? playerSource,
-        Action<string> onLogLine,
-        Action<bool> onFinished)
+    public static void Build(string projectPath, string projectName, PlayerSource? playerSource, Action<string> onLogLine, Action<bool> onFinished)
     {
         if (IsBuilding)
         {

@@ -23,7 +23,7 @@ public class SpriteRenderer : RenderableComponent
         get
         {
             if (Texture == IntPtr.Zero) return 1;
-            SDL.GetTextureSize(Texture, out float tw, out _);
+            GpuTexture.GetSize(Texture, out int tw, out _);
             return Math.Max(1, (int)(tw / Math.Max(1f, FrameSize.X)));
         }
     }
@@ -148,8 +148,8 @@ public class SpriteRenderer : RenderableComponent
 
         if (shader != null)
         {
-            renderer.Flush();   // SDL lit les uniforms au flush : on exécute ce draw avant que le sprite suivant change les valeurs
-            renderer.ReportSdlError($"Draw avec {MaterialPath}");
+            // Les uniforms sont capturés par le batch au moment du draw : pas de flush forcé, les sprites partageant
+            // le même shader et les mêmes valeurs restent regroupés dans un seul draw call.
             renderer.SetShader(null);
         }
     }

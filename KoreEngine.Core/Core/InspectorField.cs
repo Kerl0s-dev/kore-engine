@@ -1,4 +1,4 @@
-namespace KoreEngine;
+﻿namespace KoreEngine;
 
 /// <summary>
 /// Décrit un champ à afficher dans l'Inspector, sans aucune dépendance à
@@ -102,6 +102,15 @@ public class Vector2Field : InspectorField
     public float Min = 0;
     public float Max = 0;
     public Vector2 Value = Vector2.Zero;
+}
+
+public class Vector3Field : InspectorField
+{
+    public required Func<Vector3> Get;
+    public Action<Vector3>? Set;
+
+    /// <summary>Pas de glisser de la souris (ImGui.DragFloat3).</summary>
+    public float Speed = 0.1f;
 }
 
 /// <summary>Bouton d'action simple (pas de valeur à éditer, juste déclencher du code).</summary>

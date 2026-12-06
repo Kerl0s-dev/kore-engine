@@ -39,12 +39,14 @@ public sealed class PostProcessor
 
     void Run(List<(Material Material, MaterialParamSet Params)> effects, Action drawScene)
     {
-        IntPtr handle = renderer.Handle;
-
         renderer.Flush();
-        IntPtr finalTarget = SDL.GetRenderTarget(handle);
-        SDL.GetCurrentRenderOutputSize(handle, out int width, out int height);
-        SDL.GetRenderScale(handle, out float scaleX, out float scaleY);
+
+        // Cible d'origine (null = écran) et échelle posée par l'appelant (GamePanel : hauteur de la texture / 1080)
+        var finalTarget = renderer.CurrentTarget;
+        float scale = renderer.RenderScale;
+
+        int width = finalTarget?.Width ?? renderer.Gpu.SwapchainWidth;
+        int height = finalTarget?.Height ?? renderer.Gpu.SwapchainHeight;
 
         if (width <= 0 || height <= 0)
         {
@@ -52,7 +54,7 @@ public sealed class PostProcessor
             return;
         }
 
-        // Les textures intermédiaires (redimensionnées avant d'être liées, Resize débind la cible)
+        // Textures intermédiaires, à la taille en pixels de la cible
         bufferA ??= new RenderTexture(renderer, width, height);
         bufferA.Resize(width, height);
         if (effects.Count > 1)
@@ -61,15 +63,10 @@ public sealed class PostProcessor
             bufferB.Resize(width, height);
         }
 
-        // 1. Scène -> bufferA.
-        // L'échelle de rendu (comme le viewport et le clip rect) est propre à chaque cible dans SDL :
-        // bufferA part à 1, il faut donc lui appliquer l'échelle que l'appelant avait posée sur la cible d'origine
-        // (GamePanel : hauteur de la texture / 1080). Sans ça, la scène n'est correcte que si cette échelle vaut 1.
-        SDL.SetRenderTarget(handle, bufferA.Texture);
-        SDL.SetRenderScale(handle, scaleX, scaleY);
-        renderer.ResetClipRect();
-        SDL.SetRenderDrawColor(handle, 0, 0, 0, 0);
-        SDL.RenderClear(handle);
+        // 1. Scène -> bufferA, avec l'échelle de l'appelant. drawScene inclut Renderer.Clear (fond de la caméra).
+        renderer.CurrentTarget = bufferA;
+        bufferA.Clear(new SDL.FColor { R = 0, G = 0, B = 0, A = 0 });
+        renderer.RenderScale = scale;
         drawScene();
         renderer.Flush();
 
@@ -80,30 +77,25 @@ public sealed class PostProcessor
             bool last = i == effects.Count - 1;
             var destination = source == bufferA ? bufferB : bufferA;
 
-            SDL.SetRenderTarget(handle, last ? finalTarget : destination!.Texture);
-            SDL.SetRenderScale(handle, 1f, 1f);
-            renderer.ResetClipRect();
+            renderer.CurrentTarget = last ? finalTarget : destination;
+            renderer.RenderScale = 1f;
 
             var (material, parameters) = effects[i];
             var shader = material.Shader!;
 
-            // Pas de mélange : le shader écrit directement chaque pixel de la cible (rien à effacer)
-            SDL.SetTextureBlendMode(source.Texture, SDL.BlendMode.None);
-
             var data = parameters.BuildUniforms(material, width, height);
             if (data != null) shader.SetUniforms(data);
 
-            renderer.SetShader(shader);
-            renderer.ClearSdlError();
-            SDL.RenderTexture(handle, source.Texture, IntPtr.Zero, IntPtr.Zero);
-            renderer.Flush();   // SDL lit les uniforms au flush
-            renderer.ReportSdlError($"Post-processing {material.AssetPath}");
+            // Pas de mélange (pipeline opaque) : le shader écrit directement chaque pixel de la cible
+            renderer.SetShader(shader, opaque: true);
+            renderer.DrawTexture(source.Texture, width * 0.5f, height * 0.5f, width, height, Color.White);
+            renderer.Flush();
             renderer.SetShader(null);
 
             if (!last) source = destination!;
         }
 
-        // 3. La cible d'origine est déjà liée par le dernier effet ; on rétablit SON échelle (celle de l'appelant)
-        SDL.SetRenderScale(handle, scaleX, scaleY);
+        // 3. La cible d'origine est déjà liée par le dernier effet ; on rétablit l'échelle de l'appelant
+        renderer.RenderScale = scale;
     }
 }

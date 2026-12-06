@@ -124,7 +124,11 @@ public class Scene
     }
 
     /// <summary>Renderers du monde : culling, tri par Sorting Layer / Order in Layer, dessin.</summary>
-    public void RenderWorld(Renderer renderer) => renderQueue.RenderWorld(this, renderer, Camera);
+    public void RenderWorld(Renderer renderer)
+    {
+        renderer.SetDirectionalLight(DirectionalLight.Find(this));
+        renderQueue.RenderWorld(this, renderer, Camera);
+    }
 
     /// <summary>Composants dessinés par-dessus le monde (UI), dans l'ordre de la hiérarchie.</summary>
     public void RenderOverlay(Renderer renderer)

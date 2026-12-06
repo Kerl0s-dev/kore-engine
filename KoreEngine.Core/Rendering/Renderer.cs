@@ -5,7 +5,7 @@ namespace KoreEngine;
 /// <summary>
 /// Façade de rendu 2D sur SDL_GPU. Les primitives (rectangles, textures, lignes, texte) alimentent
 /// un SpriteBatch, envoyé au GPU sur la cible courante (écran ou RenderTexture) à chaque Flush.
-/// Shaders et post-processing reviennent à l'étape 3 (IsGpu reste donc false).
+/// Un Shader utilisateur remplace le fragment shader du batch (pipeline dédié) pour les quads qui suivent SetShader.
 /// </summary>
 public class Renderer
 {
@@ -24,10 +24,16 @@ public class Renderer
     /// <summary>Rendu avec les effets plein écran de la caméra (voir PostProcessing).</summary>
     public PostProcessor PostProcess { get; private set; } = null!;
 
-    /// <summary>Faux jusqu'à l'étape 3 : les shaders .shader reposaient sur SDL_GPURenderState.</summary>
-    public bool IsGpu => false;
+    /// <summary>Vrai : le rendu 2D passe par SDL_GPU, shaders utilisateur et post-processing disponibles.</summary>
+    public bool IsGpu => true;
 
     readonly SpriteBatch batch;
+    readonly MeshPass meshPass;
+    readonly TargetDepth screenDepth = new();
+    LightData light = LightData.Default;
+
+    /// <summary>Batch 2D : utilisé par Shader pour créer ses pipelines.</summary>
+    internal SpriteBatch Batch => batch;
 
     RenderTexture? currentTarget;
 
@@ -63,7 +69,8 @@ public class Renderer
     {
         Gpu = new GpuContext(window);
         batch = new SpriteBatch(Gpu);
-        DriverName = "SDL_GPU (shaders : étape 3)";
+        meshPass = new MeshPass(Gpu);
+        DriverName = "SDL_GPU";
         Logger.Log($"Renderer : {DriverName}");
 
         ShaderCache.Init(this);
@@ -74,12 +81,26 @@ public class Renderer
     public bool BeginFrame()
     {
         batch.Discard();
+        meshPass.Discard();
+        screenDepth.Cleared = false;
+        light = LightData.Default;
+        batch.SetState(IntPtr.Zero, null);
         currentTarget = null;
         renderScale = 1f;
         return Gpu.BeginFrame();
     }
 
-    public void SetShader(Shader? shader) { }
+    /// <summary>
+    /// Applique "shader" aux quads dessinés ensuite (null = shader par défaut). opaque = sans mélange alpha,
+    /// pour les effets plein écran. Les uniforms sont ceux du dernier Shader.SetUniforms au moment de l'appel.
+    /// </summary>
+    public void SetShader(Shader? shader, bool opaque = false)
+    {
+        if (shader == null)
+            batch.SetState(IntPtr.Zero, null);
+        else
+            batch.SetState(opaque ? shader.OpaquePipeline : shader.Pipeline, shader.CurrentUniforms);
+    }
 
     readonly HashSet<string> reportedSdlErrors = new();
 
@@ -108,7 +129,11 @@ public class Renderer
         };
 
         if (currentTarget != null) currentTarget.Clear(c);
-        else Gpu.ClearSwapchain(c);
+        else
+        {
+            Gpu.ClearSwapchain(c);
+            screenDepth.Cleared = false;   // la profondeur sera effacée avec la prochaine passe 3D
+        }
     }
 
     /// <summary>Soumet la frame (équivalent de l'ancien Present).</summary>
@@ -122,7 +147,34 @@ public class Renderer
 
     public void ResetClipRect() { }
 
+    /// <summary>Envoie au GPU tout ce qui est en attente : quads 2D puis maillages 3D (l'ordre de dessin est garanti par les appels).</summary>
     void FlushBatch()
+    {
+        FlushQuads();
+        FlushMeshes();
+    }
+
+    void FlushMeshes()
+    {
+        if (!meshPass.HasDraws) return;
+
+        if (!Gpu.InFrame)
+        {
+            meshPass.Discard();
+            return;
+        }
+
+        var depth = currentTarget != null ? currentTarget.Depth : screenDepth;
+        IntPtr colorTarget = currentTarget != null ? currentTarget.Texture : Gpu.SwapchainTexture;
+        int width = currentTarget?.Width ?? Gpu.SwapchainWidth;
+        int height = currentTarget?.Height ?? Gpu.SwapchainHeight;
+
+        var depthTexture = depth.Ensure(Gpu, width, height);
+        meshPass.Flush(colorTarget, depthTexture, clearDepth: !depth.Cleared);
+        depth.Cleared = true;
+    }
+
+    void FlushQuads()
     {
         if (!batch.HasQuads) return;
 
@@ -151,7 +203,8 @@ public class Renderer
         float u0, float v0, float u1, float v1, float r, float g, float b, float a)
     {
         if (texture == IntPtr.Zero) return;
-        if (batch.IsFull) FlushBatch();
+        if (meshPass.HasDraws) FlushMeshes();
+        if (batch.IsFull) FlushQuads();
 
         float hw = w * 0.5f, hh = h * 0.5f;
 
@@ -225,6 +278,26 @@ public class Renderer
             color, a);
     }
 
+    // ---------------------------------------------------------------
+    // 3D
+    // ---------------------------------------------------------------
+
+    /// <summary>Lumière appliquée aux maillages dessinés ensuite (voir DirectionalLight).</summary>
+    public void SetDirectionalLight(LightData data) => light = data;
+
+    /// <summary>
+    /// Dessine un maillage avec test de profondeur. "model" = matrice monde de l'objet ;
+    /// la vue et la projection viennent de la caméra (perspective ou orthographique).
+    /// </summary>
+    public void DrawMesh(Mesh mesh, Matrix4x4 model, Camera camera, Color color, IntPtr texture = default)
+    {
+        if (batch.HasQuads) FlushQuads(); // les sprites déjà demandés doivent passer avant ce maillage
+
+        meshPass.Add(mesh, model, camera.ViewProjectionMatrix,
+            N(color.R), N(color.G), N(color.B), N(color.A),
+            texture != IntPtr.Zero ? texture : batch.WhiteTexture, light);
+    }
+
     /// <summary>Charge une image (.png / .bmp) en texture GPU. Le handle retourné est un GpuTexture.Handle.</summary>
     public IntPtr LoadTexture(string path) => GpuTexture.FromFile(Gpu, path).Handle;
 
@@ -285,7 +358,8 @@ public class Renderer
         float dx = x2 - x1, dy = y2 - y1;
         float len = MathF.Sqrt(dx * dx + dy * dy);
         if (len <= 0.0001f) return;
-        if (batch.IsFull) FlushBatch();
+        if (meshPass.HasDraws) FlushMeshes();
+        if (batch.IsFull) FlushQuads();
 
         // Demi-épaisseur = 0.5 px, perpendiculaire à la ligne
         float nx = -dy / len * 0.5f, ny = dx / len * 0.5f;

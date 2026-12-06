@@ -23,6 +23,7 @@ public sealed class GpuTexture : IDisposable
     public int Width { get; private set; }
     public int Height { get; private set; }
     public bool IsRenderTarget { get; }
+    public bool IsDepth { get; private set; }
 
     GpuTexture(GpuContext ctx, bool renderTarget, bool pixelArt, bool repeat)
     {
@@ -123,6 +124,14 @@ public sealed class GpuTexture : IDisposable
 
     public static void Destroy(IntPtr handle) => FromHandle(handle)?.Dispose();
 
+    /// <summary>Buffer de profondeur D32 (même taille que la cible couleur associée).</summary>
+    public static GpuTexture CreateDepth(GpuContext ctx, int width, int height)
+    {
+        var tex = new GpuTexture(ctx, true, true, false) { IsDepth = true };
+        tex.Allocate(width, height);
+        return tex;
+    }
+
     // ---------------------------------------------------------------
     // Redimensionnement (render targets uniquement)
     // ---------------------------------------------------------------
@@ -148,13 +157,15 @@ public sealed class GpuTexture : IDisposable
         Height = Math.Max(1, height);
 
         var usage = SDL.GPUTextureUsageFlags.Sampler;
-        if (IsRenderTarget) usage |= SDL.GPUTextureUsageFlags.ColorTarget;
+        if (IsDepth) usage |= SDL.GPUTextureUsageFlags.DepthStencilTarget;
+        else if (IsRenderTarget) usage |= SDL.GPUTextureUsageFlags.ColorTarget;
 
         Handle = SDL.CreateGPUTexture(ctx.Device, new SDL.GPUTextureCreateInfo
         {
             Type = SDL.GPUTextureType.TextureType2D,
             // Les render targets utilisent le format de la swapchain : un seul format de pipeline pour tout le rendu 2D.
-            Format = IsRenderTarget ? ctx.SwapchainFormat : SDL.GPUTextureFormat.R8G8B8A8Unorm,
+            Format = IsDepth ? SDL.GPUTextureFormat.D32Float
+                   : IsRenderTarget ? ctx.SwapchainFormat : SDL.GPUTextureFormat.R8G8B8A8Unorm,
             Usage = usage,
             Width = (uint)Width,
             Height = (uint)Height,

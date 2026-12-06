@@ -12,6 +12,9 @@ public class RenderTexture
     readonly Renderer renderer;
     GpuTexture target;
 
+    /// <summary>Buffer de profondeur de cette cible (créé à la première passe 3D).</summary>
+    internal TargetDepth Depth { get; } = new();
+
     public IntPtr Texture => target.Handle;
     public int Width => target.Width;
     public int Height => target.Height;
@@ -51,6 +54,8 @@ public class RenderTexture
         var gpu = renderer.Gpu;
         if (!gpu.InFrame) return;
 
+        Depth.Cleared = false; // cible effacée : la profondeur le sera avec la prochaine passe 3D
+
         var info = new SDL.GPUColorTargetInfo
         {
             Texture = target.Handle,
@@ -63,5 +68,9 @@ public class RenderTexture
         SDL.EndGPURenderPass(pass);
     }
 
-    public void Destroy() => target.Dispose();
+    public void Destroy()
+    {
+        target.Dispose();
+        Depth.Texture?.Dispose();
+    }
 }

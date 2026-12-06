@@ -13,6 +13,7 @@ public static class SceneSerializer
         typeof(int), typeof(float), typeof(double), typeof(bool),
         typeof(string), typeof(byte), typeof(long),
         typeof(Vector2),
+        typeof(Vector3),
         typeof(Rectangle),
         typeof(Color)
     };
@@ -432,6 +433,11 @@ public static class SceneSerializer
             var v = (Vector2)value;
             return $"{v.X.ToString(inv)}, {v.Y.ToString(inv)}";
         }
+        if (type == typeof(Vector3))
+        {
+            var v = (Vector3)value;
+            return $"{v.X.ToString(inv)}, {v.Y.ToString(inv)}, {v.Z.ToString(inv)}";
+        }
         if (type == typeof(Rectangle))
         {
             var r = (Rectangle)value;
@@ -475,6 +481,19 @@ public static class SceneSerializer
                 float.TryParse(parts[1].Trim(), System.Globalization.NumberStyles.Float, inv, out float y))
             {
                 return new Vector2(x, y);
+            }
+            return null;
+        }
+
+        if (type == typeof(Vector3))
+        {
+            var parts = value.Split(',');
+            if (parts.Length >= 3 &&
+                float.TryParse(parts[0].Trim(), System.Globalization.NumberStyles.Float, inv, out float vx) &&
+                float.TryParse(parts[1].Trim(), System.Globalization.NumberStyles.Float, inv, out float vy) &&
+                float.TryParse(parts[2].Trim(), System.Globalization.NumberStyles.Float, inv, out float vz))
+            {
+                return new Vector3(vx, vy, vz);
             }
             return null;
         }
