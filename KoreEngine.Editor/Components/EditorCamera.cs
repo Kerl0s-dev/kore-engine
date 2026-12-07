@@ -105,14 +105,6 @@ public class EditorCamera : Camera
         Position3 = Pivot - Forward * Distance;
     }
 
-    /// <summary>Orbite autour du pivot (Alt + clic gauche) : déplacement de souris en pixels.</summary>
-    public void Orbit(float deltaX, float deltaY)
-    {
-        Yaw += deltaX * 0.25f;
-        Pitch += deltaY * 0.25f;
-        ApplyOrbit();
-    }
-
     /// <summary>Regard libre (clic droit) : la caméra tourne sur place, le pivot suit.</summary>
     public void Look(float deltaX, float deltaY)
     {

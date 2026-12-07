@@ -1,4 +1,5 @@
 ﻿using ImGuiNET;
+using System.Reflection.Metadata;
 
 namespace KoreEngine;
 
@@ -34,8 +35,11 @@ partial class ScenePanel
     /// <summary>Vrai tant que le clic droit est maintenu dans la vue 3D (vol libre) : les raccourcis W/E/R sont alors réservés au déplacement.</summary>
     public bool IsFlying { get; private set; }
 
-    enum Drag3D { None, Orbit, Pan }
+    enum Drag3D { None, Pan }
     Drag3D drag3D = Drag3D.None;
+
+    /// <summary>Bouton qui a démarré le geste en cours (0 = gauche, 1 = droit, 2 = molette) : le geste dure tant qu'il est enfoncé.</summary>
+    int gestureButton;
 
     float flySpeed = 6f;   // unités par seconde
 
@@ -75,27 +79,52 @@ partial class ScenePanel
     }
 
     /// <summary>
-    /// Vue 3D, appelée à CHAQUE frame en mode édition :
-    ///  Alt + clic gauche : orbite · clic droit : regard libre + W A S D (Q / E : bas / haut, Maj : rapide, molette : vitesse)
-    ///  clic molette : déplacement · molette : zoom vers le pivot.
+    /// Vue 3D, appelée à CHAQUE frame en mode édition. Chaque geste a une version "souris" et une version "trackpad"
+    /// (qui n'a ni clic droit ni clic molette maintenus), et le clic gauche seul reste réservé aux poignées et à la sélection :
+    ///  orbite : Alt + clic gauche
+    ///  regard libre + W A S D (Q / E : bas / haut, Maj : rapide, molette : vitesse) : clic droit, ou Ctrl + clic gauche
+    ///  déplacement dans le plan de l'écran : clic molette, ou Alt + Ctrl + clic gauche
+    ///  zoom vers le pivot : molette (ou défilement à deux doigts)
     /// Un geste commencé dans le viewport continue même si la souris en sort.
     /// </summary>
     void UpdateCamera3D(ImGuiIOPtr io, bool overViewport, float dt)
     {
-        // Début des gestes : seulement au clic dans le viewport
-        if (overViewport)
+        // Début des gestes : seulement au clic dans le viewport, et jamais pendant qu'une poignée est saisie
+        if (overViewport && active3D == Handle3D.None)
         {
-            if (io.MouseClicked[1]) IsFlying = true;
-            else if (io.MouseClicked[0] && io.KeyAlt) drag3D = Drag3D.Orbit;
-            else if (io.MouseClicked[2]) drag3D = Drag3D.Pan;
+            if (io.MouseClicked[1])
+            {
+                IsFlying = true; gestureButton = 1;
+                Logger.Log("[Scene 3D] vol libre (clic droit)");
+            }
+            else if (io.MouseClicked[0] && io.KeyAlt && io.KeyCtrl)
+            {
+                drag3D = Drag3D.Pan; gestureButton = 0;
+                Logger.Log("[Scene 3D] déplacement (Alt + Ctrl + clic gauche)");
+            }
+            else if (io.MouseClicked[0] && io.KeyCtrl)
+            {
+                IsFlying = true; gestureButton = 0;
+                Logger.Log("[Scene 3D] vol libre (Ctrl + clic gauche)");
+            }
+            else if (io.MouseClicked[2])
+            {
+                drag3D = Drag3D.Pan; gestureButton = 2;
+                Logger.Log("[Scene 3D] déplacement (clic molette)");
+            }
+            else if (ImGui.IsWindowHovered() && (io.MouseClicked[0] || io.MouseClicked[1] || io.MouseClicked[2]) && !overViewport)
+            {
+                Logger.Warning("[Scene 3D] clic ignoré : la souris n'est pas sur la vue (survol refusé par ImGui)");
+            }
         }
 
-        if (!io.MouseDown[1]) IsFlying = false;
-        if (drag3D == Drag3D.Orbit && !io.MouseDown[0]) drag3D = Drag3D.None;
-        if (drag3D == Drag3D.Pan && !io.MouseDown[2]) drag3D = Drag3D.None;
+        if ((IsFlying || drag3D != Drag3D.None) && !io.MouseDown[gestureButton])
+        {
+            IsFlying = false;
+            drag3D = Drag3D.None;
+        }
 
-        if (drag3D == Drag3D.Orbit) EditorCamera.Orbit(io.MouseDelta.X, io.MouseDelta.Y);
-        else if (drag3D == Drag3D.Pan) EditorCamera.Pan(io.MouseDelta.X, io.MouseDelta.Y);
+        if (drag3D == Drag3D.Pan) EditorCamera.Pan(io.MouseDelta.X, io.MouseDelta.Y);
 
         if (IsFlying)
         {

@@ -165,6 +165,7 @@ public partial class ScenePanel
         // Position écran du coin haut-gauche de l'image (avant ImGui.Image).
         System.Numerics.Vector2 imageScreenPos = ImGui.GetCursorScreenPos();
 
+        lastImageScreenPos = imageScreenPos;   // lu par la vue 3D (diagnostic, tests)
         ImGui.Image(renderTexture.Texture, avail);
 
         var io = ImGui.GetIO();
@@ -192,11 +193,10 @@ public partial class ScenePanel
 
         if (editorMode && EditorCamera.Is3D)
         {
-            DrawViewHints(imageScreenPos);
+            DrawViewHints(imageScreenPos, overViewport, io);
 
-            // Un geste de caméra (Alt + clic, clic droit...) ne sélectionne rien
-            if (overViewport && io.MouseClicked[0] && !io.KeyAlt)
-                TryPickObject3D(imageScreenPos, avail);
+            // Poignées Move / Rotate / Scale, puis sélection au clic (les gestes de caméra ne sélectionnent rien)
+            UpdateGizmo3D(imageScreenPos, io, overViewport);
         }
         else if (editorMode)
         {

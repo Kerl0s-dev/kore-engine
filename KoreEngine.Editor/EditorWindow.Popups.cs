@@ -57,8 +57,8 @@ partial class EditorWindow
         ("R", "Scale Gizmo"),
         ("F", "Frame Selected"),
         ("Alt + LMB (3D)", "Orbit"),
-        ("RMB + WASD/QE (3D)", "Fly"),
-        ("MMB (3D)", "Pan"),
+        ("RMB or Ctrl + LMB (3D)", "Fly (WASD/QE)"),
+        ("MMB or Alt+Ctrl + LMB (3D)", "Pan"),
     };
 
     private void HandleShortcuts(ImGuiIOPtr io)

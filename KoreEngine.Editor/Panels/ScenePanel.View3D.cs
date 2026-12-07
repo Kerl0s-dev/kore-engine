@@ -35,12 +35,26 @@ partial class ScenePanel
         return mouse.X >= start.X - 2 && mouse.X <= end.X + 2 && mouse.Y >= start.Y - 2 && mouse.Y <= end.Y + 2;
     }
 
-    void DrawViewHints(System.Numerics.Vector2 imageScreenPos)
+    /// <summary>Affiche en surimpression l'état des entrées reçues par la vue 3D (aide au diagnostic).</summary>
+    public static bool ShowViewDiagnostics = false;
+
+    void DrawViewHints(System.Numerics.Vector2 imageScreenPos, bool overViewport, ImGuiIOPtr io)
     {
         var dl = ImGui.GetWindowDrawList();
         var pos = imageScreenPos + new System.Numerics.Vector2(10, 38);
         dl.AddText(pos, Col(1f, 1f, 1f, 0.55f),
-            "Alt+clic gauche : orbite   Clic droit + WASD/QE : vol   Clic molette : déplacer   Molette : zoom   F : cadrer");
+            "Alt+clic : orbite   Clic droit ou Ctrl+clic + WASD/QE : vol   Clic molette ou Alt+Ctrl+clic : déplacer   Molette : zoom   F : cadrer");
+
+        if (!ShowViewDiagnostics) return;
+
+        string Flag(bool value) => value ? "1" : "0";
+        var cam = EditorCamera;
+        string keys = $"{Flag(ImGui.IsKeyDown(ImGuiKey.W))}{Flag(ImGui.IsKeyDown(ImGuiKey.A))}{Flag(ImGui.IsKeyDown(ImGuiKey.S))}{Flag(ImGui.IsKeyDown(ImGuiKey.D))}";
+
+        dl.AddText(pos + new System.Numerics.Vector2(0, 16), Col(0.6f, 1f, 0.6f, 0.9f),
+            $"[diag] sur la vue: {Flag(overViewport)}  boutons G/M/D: {Flag(io.MouseDown[0])}{Flag(io.MouseDown[2])}{Flag(io.MouseDown[1])}  Alt: {Flag(io.KeyAlt)}  WASD: {keys}  vol: {Flag(IsFlying)}");
+        dl.AddText(pos + new System.Numerics.Vector2(0, 32), Col(0.6f, 1f, 0.6f, 0.9f),
+            $"[diag] yaw {cam.Yaw:F1}  pitch {cam.Pitch:F1}  distance {cam.Distance:F2}  pivot ({cam.Pivot.X:F2}, {cam.Pivot.Y:F2}, {cam.Pivot.Z:F2})  taille vue {cam.ViewWidth}x{cam.ViewHeight}");
     }
 
     // ---------------------------------------------------------------
@@ -51,10 +65,10 @@ partial class ScenePanel
     void RenderGrid3D(Camera cam)
     {
         float distance = cam is EditorCamera ec ? ec.Distance : 10f;
-        float step = MathF.Pow(10f, MathF.Floor(MathF.Log10(MathF.Max(distance, 1f) / 4f)));
+        float step = 1; 
         step = MathF.Max(step, 0.1f);
 
-        int half = 50;
+        int half = 200;
         float extent = half * step;
 
         for (int i = -half; i <= half; i++)
@@ -100,7 +114,7 @@ partial class ScenePanel
         return null;
     }
 
-    /// <summary>Boîte orange autour de l'objet sélectionné, et ses axes (rouge X, vert Y, bleu Z).</summary>
+    /// <summary>Boîte orange autour de l'objet sélectionné (les poignées de déplacement sont dessinées par UpdateGizmo3D).</summary>
     void RenderSelection3D(Camera cam)
     {
         var selected = EditorSelection.Selected;
@@ -122,20 +136,6 @@ partial class ScenePanel
             foreach (var (a, b) in BoxEdges)
                 renderer.DrawLine3D(cam, corners[a], corners[b], 255, 160, 40, 255, 1.5f);
         }
-
-        // Axes de taille constante à l'écran : proportionnelle à la distance caméra - objet
-        float size = cam.Projection == CameraProjection.Perspective
-            ? Vector3.Distance(cam.Position3, origin) * 0.15f
-            : cam.OrthographicHalfHeight * 0.3f;
-
-        bool local3D = EditorSelection.ActiveGizmoSpace == GizmoSpace.Local;
-        var ax = local3D ? selected.transform.Right : Vector3.Right;
-        var ay = local3D ? selected.transform.Up : Vector3.Up;
-        var az = local3D ? selected.transform.Forward : new Vector3(0f, 0f, 1f);
-
-        renderer.DrawLine3D(cam, origin, origin + ax * size, 235, 70, 70, 255, 2f);
-        renderer.DrawLine3D(cam, origin, origin + ay * size, 90, 210, 90, 255, 2f);
-        renderer.DrawLine3D(cam, origin, origin + az * size, 80, 120, 240, 255, 2f);
     }
 
     /// <summary>Pyramide (perspective) ou boîte (orthographique) de ce que voit chaque Camera de la scène.</summary>
@@ -251,7 +251,7 @@ partial class ScenePanel
     }
 
     /// <summary>Sélectionne l'objet le plus proche sous le curseur (maillages et sprites). Clic dans le vide : désélectionne.</summary>
-    void TryPickObject3D(System.Numerics.Vector2 imageScreenPos, System.Numerics.Vector2 imageSize)
+    void TryPickObject3D(System.Numerics.Vector2 imageScreenPos, System.Numerics.Vector2 unused)
     {
         var scene = SceneManager.Current;
         if (scene == null) return;
