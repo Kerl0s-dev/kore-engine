@@ -33,6 +33,9 @@ public sealed class GpuContext : IDisposable
 
         ShaderCross.Init();
 
+        // KORE_GPU_DEBUG=1 active la couche de validation du pilote (D3D12 / Vulkan) : les erreurs d'usage de l'API GPU sont alors journalisées
+        debug |= Environment.GetEnvironmentVariable("KORE_GPU_DEBUG") == "1";
+
         Device = SDL.CreateGPUDevice(ShaderCross.GetHLSLShaderFormats(), debugMode: debug, name: null);
         if (Device == IntPtr.Zero)
             throw new Exception($"Impossible de créer le device SDL_GPU : {SDL.GetError()}");

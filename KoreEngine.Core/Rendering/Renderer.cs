@@ -29,8 +29,9 @@ public class Renderer
 
     readonly SpriteBatch batch;
     readonly MeshPass meshPass;
+    bool meshFailed;
     readonly TargetDepth screenDepth = new();
-    LightData light = LightData.Default;
+    SceneLighting lighting = SceneLighting.Default;
 
     /// <summary>Batch 2D : utilisé par Shader pour créer ses pipelines.</summary>
     internal SpriteBatch Batch => batch;
@@ -83,7 +84,7 @@ public class Renderer
         batch.Discard();
         meshPass.Discard();
         screenDepth.Cleared = false;
-        light = LightData.Default;
+        lighting = SceneLighting.Default;
         batch.SetState(IntPtr.Zero, null);
         currentTarget = null;
         renderScale = 1f;
@@ -169,9 +170,25 @@ public class Renderer
         int width = currentTarget?.Width ?? Gpu.SwapchainWidth;
         int height = currentTarget?.Height ?? Gpu.SwapchainHeight;
 
-        var depthTexture = depth.Ensure(Gpu, width, height);
-        meshPass.Flush(colorTarget, depthTexture, clearDepth: !depth.Cleared);
-        depth.Cleared = true;
+        if (meshFailed)
+        {
+            meshPass.Discard();
+            return;
+        }
+
+        try
+        {
+            var depthTexture = depth.Ensure(Gpu, width, height);
+            meshPass.Flush(colorTarget, depthTexture, clearDepth: !depth.Cleared);
+            depth.Cleared = true;
+        }
+        catch (Exception ex)
+        {
+            // Mieux vaut une vue 3D vide et une erreur lisible qu'un éditeur qui plante à chaque image
+            meshFailed = true;
+            meshPass.Discard();
+            Logger.Error($"[Rendu 3D] Désactivé pour cette session : {ex.GetType().Name} : {ex.Message}");
+        }
     }
 
     void FlushQuads()
@@ -284,20 +301,32 @@ public class Renderer
     // 3D
     // ---------------------------------------------------------------
 
-    /// <summary>Lumière appliquée aux maillages dessinés ensuite (voir DirectionalLight).</summary>
-    public void SetDirectionalLight(LightData data) => light = data;
+    /// <summary>Éclairage appliqué aux maillages dessinés ensuite (directionnelle, points, spots : voir SceneLighting.Collect).</summary>
+    public void SetLighting(SceneLighting data) => lighting = data;
+
+    /// <summary>Compatibilité : remplace uniquement la lumière directionnelle.</summary>
+    public void SetDirectionalLight(LightData data) => lighting = new SceneLighting { Directional = data };
 
     /// <summary>
     /// Dessine un maillage avec test de profondeur. "model" = matrice monde de l'objet ;
     /// la vue et la projection viennent de la caméra (perspective ou orthographique).
     /// </summary>
-    public void DrawMesh(Mesh mesh, Matrix4x4 model, Camera camera, Color color, IntPtr texture = default)
+    public void DrawMesh(Mesh mesh, Matrix4x4 model, Camera camera, Color color, IntPtr texture = default, float smoothness = 0.25f,
+        bool castShadows = true, bool receiveShadows = true)
     {
         if (batch.HasQuads) FlushQuads(); // les sprites déjà demandés doivent passer avant ce maillage
 
+        // Sphère englobante approchée : le demi-diagonal d'un cube unité (0,87) fois la plus grande échelle
+        var center = model.Translation.ToKore();
+        float scale = MathF.Max(model.M11 * model.M11 + model.M12 * model.M12 + model.M13 * model.M13,
+                      MathF.Max(model.M21 * model.M21 + model.M22 * model.M22 + model.M23 * model.M23,
+                                model.M31 * model.M31 + model.M32 * model.M32 + model.M33 * model.M33));
+        float radius = 0.87f * MathF.Sqrt(scale);
+
         meshPass.Add(mesh, model, camera.ViewProjectionMatrix,
             N(color.R), N(color.G), N(color.B), N(color.A),
-            texture != IntPtr.Zero ? texture : batch.WhiteTexture, light);
+            texture != IntPtr.Zero ? texture : batch.WhiteTexture,
+            lighting, camera.Position3, Math.Clamp(smoothness, 0f, 1f), center, radius, castShadows, receiveShadows);
     }
 
     /// <summary>Charge une image (.png / .bmp) en texture GPU. Le handle retourné est un GpuTexture.Handle.</summary>

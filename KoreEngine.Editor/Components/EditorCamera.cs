@@ -12,7 +12,7 @@ namespace KoreEngine;
 /// </summary>
 public class EditorCamera : Camera
 {
-    public bool Is3D { get; private set; }
+    public bool Is3D { get; private set; } = true; // true = perspective, false = orthographique
 
     /// <summary>Point regardé et centre de l'orbite (monde).</summary>
     public Vector3 Pivot;

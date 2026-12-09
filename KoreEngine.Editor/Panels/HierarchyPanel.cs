@@ -233,8 +233,16 @@ public class HierarchyPanel
         if (ImGui.MenuItem("Particle System"))
             CreatePredefined("Particle System", scene, parent);
 
-        if (ImGui.MenuItem("Light"))
-            CreatePredefined("Light", scene, parent);
+        if (ImGui.BeginMenu("Lighting"))
+        {
+            if (ImGui.MenuItem("Directional Light"))
+                CreatePredefined("Directional Light", scene, parent);
+            if (ImGui.MenuItem("Point Light"))
+                CreatePredefined("Point Light", scene, parent);
+            if (ImGui.MenuItem("Spot Light"))
+                CreatePredefined("Spot Light", scene, parent);
+            ImGui.EndMenu();
+        }
 
         ImGui.Separator();
 
@@ -358,8 +366,28 @@ public class HierarchyPanel
                 }
             ),
 
-            "Light" => CreateWithComponents("Light",
+            "Directional Light" => CreateWithComponents("Directional Light",
                 new DirectionalLight()
+                {
+                    Intensity = 1.0f,
+                    CastShadows = true,
+                    ShadowStrength = 0.5f,
+                    ShadowDistance = 20f,
+                }
+            ),
+
+            "Point Light" => CreateWithComponents("Point Light",
+                new PointLight()
+                {
+                    Intensity = 1.0f,
+                    CastShadows = true,
+                    ShadowStrength = 0.5f,
+                    Range = 10f,
+                }
+            ),
+
+            "Spot Light" => CreateWithComponents("Spot Light",
+                new SpotLight()
                 {
                     Intensity = 1.0f,
                 }

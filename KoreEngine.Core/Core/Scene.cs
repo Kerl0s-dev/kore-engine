@@ -126,7 +126,7 @@ public class Scene
     /// <summary>Renderers du monde : culling, tri par Sorting Layer / Order in Layer, dessin.</summary>
     public void RenderWorld(Renderer renderer)
     {
-        renderer.SetDirectionalLight(DirectionalLight.Find(this));
+        renderer.SetLighting(SceneLighting.Collect(this));
         renderQueue.RenderWorld(this, renderer, Camera);
     }
 

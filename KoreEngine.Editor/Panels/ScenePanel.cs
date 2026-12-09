@@ -118,6 +118,7 @@ public partial class ScenePanel
             {
                 RenderSelection3D(camera!);
                 RenderCameraFrustums3D(camera!);
+                RenderLightGizmos3D(camera!);
             }
             else
             {

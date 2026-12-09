@@ -1,4 +1,6 @@
-﻿namespace KoreEngine;
+﻿using System.ComponentModel;
+
+namespace KoreEngine;
 
 public struct Vector3 : IEquatable<Vector3>
 {

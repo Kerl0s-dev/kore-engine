@@ -13,24 +13,25 @@ public class DirectionalLight : Component
     /// <summary>Lumière ambiante : éclaire uniformément les faces non exposées à la lumière directe.</summary>
     public Color Ambient = new Color(64, 64, 72);
 
+    /// <summary>Projette des ombres (carte d'ombre 2048, filtrée) sur la zone visible de la caméra.</summary>
+    public bool CastShadows = true;
+
+    [Range(0f, 1f)] public float ShadowStrength = 1f;
+
+    /// <summary>Distance, depuis la caméra, jusqu'où les ombres sont calculées. Plus c'est court, plus elles sont nettes.</summary>
+    [Range(5f, 500f)] public float ShadowDistance = 50f;
+
     /// <summary>Lumière de la scène (première DirectionalLight activée), ou l'éclairage par défaut.</summary>
-    public static LightData Find(Scene scene)
-    {
-        foreach (var obj in scene.AllObjects)
-        {
-            if (!obj.Enabled) continue;
+    public static LightData Find(Scene scene) => SceneLighting.Collect(scene).Directional;
 
-            var light = obj.GetComponent<DirectionalLight>();
-            if (light != null) return light.ToData();
-        }
-        return LightData.Default;
-    }
-
-    LightData ToData() => new()
+    internal LightData ToData() => new()
     {
         ToLight = (-transform.Forward).Normalize(),
         Color = new Vector3(Color.R / 255f, Color.G / 255f, Color.B / 255f) * Intensity,
-        Ambient = new Vector3(Ambient.R / 255f, Ambient.G / 255f, Ambient.B / 255f)
+        Ambient = new Vector3(Ambient.R / 255f, Ambient.G / 255f, Ambient.B / 255f),
+        CastShadows = CastShadows,
+        ShadowStrength = ShadowStrength,
+        ShadowDistance = ShadowDistance
     };
 
     public override IEnumerable<InspectorField> GetInspectorFields()
@@ -38,5 +39,8 @@ public class DirectionalLight : Component
         yield return new ColorField { Label = "Color", Get = () => Color, Set = c => Color = c };
         yield return new FloatField { Label = "Intensity", Get = () => Intensity, Set = v => Intensity = v, Min = 0f, Max = 8f };
         yield return new ColorField { Label = "Ambient", Get = () => Ambient, Set = c => Ambient = c };
+        yield return new BoolField { Label = "Cast Shadows", Get = () => CastShadows, Set = v => CastShadows = v };
+        yield return new FloatField { Label = "Shadow Strength", Get = () => ShadowStrength, Set = v => ShadowStrength = v, Min = 0f, Max = 1f };
+        yield return new FloatField { Label = "Shadow Distance", Get = () => ShadowDistance, Set = v => ShadowDistance = v, Min = 5f, Max = 500f };
     }
 }

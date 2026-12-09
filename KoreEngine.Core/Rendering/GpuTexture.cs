@@ -25,6 +25,10 @@ public sealed class GpuTexture : IDisposable
     public bool IsRenderTarget { get; }
     public bool IsDepth { get; private set; }
 
+    // Cible couleur au format particulier (cartes d'ombre) et nombre de couches (tableau de textures)
+    SDL.GPUTextureFormat? customFormat;
+    int layers = 1;
+
     GpuTexture(GpuContext ctx, bool renderTarget, bool pixelArt, bool repeat)
     {
         this.ctx = ctx;
@@ -124,6 +128,17 @@ public sealed class GpuTexture : IDisposable
 
     public static void Destroy(IntPtr handle) => FromHandle(handle)?.Dispose();
 
+    /// <summary>
+    /// Carte d'ombre : une (ou "layers") image(s) carrée(s) de flottants 32 bits, à la fois cible de rendu et texture échantillonnable.
+    /// Filtrage "nearest" : on compare les valeurs nous-mêmes dans le shader.
+    /// </summary>
+    public static GpuTexture CreateShadowTarget(GpuContext ctx, int size, int layers)
+    {
+        var tex = new GpuTexture(ctx, true, true, false) { customFormat = SDL.GPUTextureFormat.R32Float, layers = Math.Max(1, layers) };
+        tex.Allocate(size, size);
+        return tex;
+    }
+
     /// <summary>Buffer de profondeur D32 (même taille que la cible couleur associée).</summary>
     public static GpuTexture CreateDepth(GpuContext ctx, int width, int height)
     {
@@ -162,14 +177,14 @@ public sealed class GpuTexture : IDisposable
 
         Handle = SDL.CreateGPUTexture(ctx.Device, new SDL.GPUTextureCreateInfo
         {
-            Type = SDL.GPUTextureType.TextureType2D,
+            Type = layers > 1 ? SDL.GPUTextureType.TextureType2DArray : SDL.GPUTextureType.TextureType2D,
             // Les render targets utilisent le format de la swapchain : un seul format de pipeline pour tout le rendu 2D.
             Format = IsDepth ? SDL.GPUTextureFormat.D32Float
-                   : IsRenderTarget ? ctx.SwapchainFormat : SDL.GPUTextureFormat.R8G8B8A8Unorm,
+                   : customFormat ?? (IsRenderTarget ? ctx.SwapchainFormat : SDL.GPUTextureFormat.R8G8B8A8Unorm),
             Usage = usage,
             Width = (uint)Width,
             Height = (uint)Height,
-            LayerCountOrDepth = 1,
+            LayerCountOrDepth = (uint)layers,
             NumLevels = 1
         });
 

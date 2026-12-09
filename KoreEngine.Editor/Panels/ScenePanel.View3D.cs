@@ -65,7 +65,7 @@ partial class ScenePanel
     void RenderGrid3D(Camera cam)
     {
         float distance = cam is EditorCamera ec ? ec.Distance : 10f;
-        float step = 1; 
+        float step = 1;
         step = MathF.Max(step, 0.1f);
 
         int half = 200;
@@ -111,6 +111,11 @@ partial class ScenePanel
         if (obj.GetComponent<SpriteRenderer>() != null)
             return new Vector3(0.5f, 0.5f, 0.01f);
 
+        // Caméras et lumières n'ont pas de forme : une petite boîte autour de leur position les rend sélectionnables
+        if (obj.GetComponent<Camera>() != null || obj.GetComponent<DirectionalLight>() != null
+            || obj.GetComponent<PointLight>() != null || obj.GetComponent<SpotLight>() != null)
+            return new Vector3(0.25f, 0.25f, 0.25f);
+
         return null;
     }
 
@@ -135,6 +140,91 @@ partial class ScenePanel
 
             foreach (var (a, b) in BoxEdges)
                 renderer.DrawLine3D(cam, corners[a], corners[b], 255, 160, 40, 255, 1.5f);
+        }
+    }
+
+    /// <summary>Cercle de rayon "radius" dans le plan (u, v), centré sur "center".</summary>
+    void DrawCircle3D(Camera cam, Vector3 center, Vector3 u, Vector3 v, float radius, byte r, byte g, byte b, byte a)
+    {
+        const int segments = 48;
+        var previous = center + u * radius;
+        for (int i = 1; i <= segments; i++)
+        {
+            float phi = 2f * MathF.PI * i / segments;
+            var next = center + (u * MathF.Cos(phi) + v * MathF.Sin(phi)) * radius;
+            renderer.DrawLine3D(cam, previous, next, r, g, b, a);
+            previous = next;
+        }
+    }
+
+    static (byte R, byte G, byte B) LightColorBytes(Color color) => ((byte)color.R, (byte)color.G, (byte)color.B);
+
+    /// <summary>
+    /// Repères des lumières : une petite croix à leur position, et pour l'objet sélectionné leur forme complète
+    /// (sphère de portée d'une point light, cône d'un spot, flèche du soleil).
+    /// </summary>
+    void RenderLightGizmos3D(Camera cam)
+    {
+        var scene = SceneManager.Current;
+        if (scene == null) return;
+
+        foreach (var obj in scene.AllObjects)
+        {
+            if (!obj.ActiveInHierarchy) continue;
+
+            var point = obj.GetComponent<PointLight>();
+            var spot = obj.GetComponent<SpotLight>();
+            var sun = obj.GetComponent<DirectionalLight>();
+            if (point == null && spot == null && sun == null) continue;
+
+            var color = point?.Color ?? spot?.Color ?? sun!.Color;
+            var (cr, cg, cb) = LightColorBytes(color);
+            var position = obj.transform.WorldPosition3;
+            bool selected = obj == EditorSelection.Selected;
+
+            // Croix d'une taille raisonnable quelle que soit la distance
+            float arm = cam.Projection == CameraProjection.Perspective ? Vector3.Distance(cam.Position3, position) * 0.03f : cam.OrthographicHalfHeight * 0.06f;
+            arm = MathF.Max(arm, 0.02f);
+            renderer.DrawLine3D(cam, position - Vector3.Right * arm, position + Vector3.Right * arm, cr, cg, cb, 255, 2f);
+            renderer.DrawLine3D(cam, position - Vector3.Up * arm, position + Vector3.Up * arm, cr, cg, cb, 255, 2f);
+            renderer.DrawLine3D(cam, position - new Vector3(0f, 0f, 1f) * arm, position + new Vector3(0f, 0f, 1f) * arm, cr, cg, cb, 255, 2f);
+
+            var forward = obj.transform.Forward;
+            var right = obj.transform.Right;
+            var up = obj.transform.Up;
+
+            if (point != null && selected)
+            {
+                // Sphère de portée : trois cercles
+                float range = point.Range;
+                DrawCircle3D(cam, position, Vector3.Right, Vector3.Up, range, cr, cg, cb, 150);
+                DrawCircle3D(cam, position, Vector3.Right, new Vector3(0f, 0f, 1f), range, cr, cg, cb, 150);
+                DrawCircle3D(cam, position, Vector3.Up, new Vector3(0f, 0f, 1f), range, cr, cg, cb, 150);
+            }
+
+            if (spot != null && selected)
+            {
+                // Cône : cercles à la portée pour les angles extérieur (plein) et intérieur (atténué), et 4 arêtes
+                float range = spot.Range;
+                float outerRadius = range * MathF.Tan(spot.OuterAngle * Math3D.Deg2Rad);
+                float innerRadius = range * MathF.Tan(MathF.Min(spot.InnerAngle, spot.OuterAngle) * Math3D.Deg2Rad);
+                var baseCenter = position + forward * range;
+
+                DrawCircle3D(cam, baseCenter, right, up, outerRadius, cr, cg, cb, 200);
+                DrawCircle3D(cam, baseCenter, right, up, innerRadius, cr, cg, cb, 90);
+                foreach (var side in new[] { right, -right, up, -up })
+                    renderer.DrawLine3D(cam, position, baseCenter + side * outerRadius, cr, cg, cb, 200);
+            }
+
+            if (sun != null)
+            {
+                // Flèche dans le sens de propagation de la lumière
+                float length = selected ? 3f : 1.2f;
+                var tip = position + forward * length;
+                renderer.DrawLine3D(cam, position, tip, cr, cg, cb, 255, 2f);
+                renderer.DrawLine3D(cam, tip, tip - forward * 0.3f + right * 0.15f, cr, cg, cb, 255, 2f);
+                renderer.DrawLine3D(cam, tip, tip - forward * 0.3f - right * 0.15f, cr, cg, cb, 255, 2f);
+            }
         }
     }
 

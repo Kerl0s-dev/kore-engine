@@ -36,9 +36,9 @@ public class GameLoop
         SDL.StartTextInput(window);
 
         Renderer = new Renderer(window);
+        ShaderCache.Init(Renderer);
         TextureCache.Init(Renderer);
         FontManager.Init(Renderer);
-
     }
 
     public void Run()

@@ -1,5 +1,7 @@
 ﻿using ImGuiNET;
 using SDL3;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
 
 namespace KoreEngine;
 
