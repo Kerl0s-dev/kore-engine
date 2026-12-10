@@ -1,5 +1,13 @@
 ﻿namespace KoreEngine;
 
+/// <summary>Noms des 32 layers d'objets (GameObject.Layer), utilisés par le Culling Mask des caméras.</summary>
+public static class LayerNames
+{
+    public static readonly string[] All = Enumerable.Range(0, 32)
+        .Select(i => i == 0 ? "Default" : $"Layer {i}")
+        .ToArray();
+}
+
 /// <summary>
 /// Liste ordonnée des Sorting Layers du projet, lue dans Assets/SortingLayers.txt (un nom par ligne,
 /// du plus loin au plus proche). "Default" existe toujours : s'il n'est pas dans le fichier, il passe en premier.

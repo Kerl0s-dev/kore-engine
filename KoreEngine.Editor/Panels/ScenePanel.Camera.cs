@@ -95,26 +95,18 @@ partial class ScenePanel
             if (io.MouseClicked[1])
             {
                 IsFlying = true; gestureButton = 1;
-                Logger.Log("[Scene 3D] vol libre (clic droit)");
             }
             else if (io.MouseClicked[0] && io.KeyAlt && io.KeyCtrl)
             {
                 drag3D = Drag3D.Pan; gestureButton = 0;
-                Logger.Log("[Scene 3D] déplacement (Alt + Ctrl + clic gauche)");
             }
             else if (io.MouseClicked[0] && io.KeyCtrl)
             {
                 IsFlying = true; gestureButton = 0;
-                Logger.Log("[Scene 3D] vol libre (Ctrl + clic gauche)");
             }
             else if (io.MouseClicked[2])
             {
                 drag3D = Drag3D.Pan; gestureButton = 2;
-                Logger.Log("[Scene 3D] déplacement (clic molette)");
-            }
-            else if (ImGui.IsWindowHovered() && (io.MouseClicked[0] || io.MouseClicked[1] || io.MouseClicked[2]) && !overViewport)
-            {
-                Logger.Warning("[Scene 3D] clic ignoré : la souris n'est pas sur la vue (survol refusé par ImGui)");
             }
         }
 

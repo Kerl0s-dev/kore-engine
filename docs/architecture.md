@@ -175,7 +175,7 @@ Paires O(n²), pipeline **hybride** : **Swept AABB** pour deux boîtes alignées
 
 `Collider` : `Shape` (`Box`, `Circle`, `Capsule`), `Width/Height` et `OffsetX/OffsetY` en mètres (`float`), `Tag`, `IsTrigger`, `GetWorldShape()`, `Bounds` (AABB **englobant** la forme, rotation et échelle comprises).
 
-**Callbacks de collision** : `OnCollision(Collider)` et `OnTriggerEnter(Collider)` sont virtuels sur `Component` ; `Collider` les renvoie vers les autres composants du même `GameObject` (`DispatchCollision` / `DispatchTrigger`). Ils sont appelés à chaque frame de chevauchement. `CollisionInfo` (`Other`, `Normal`, `Penetration`) n'est utilisée nulle part : aucune normale n'est transmise aux scripts.
+**Callbacks de collision** : `OnCollision(Collider)` et `OnTriggerEnter(Collider)` sont virtuels sur `Component` ; `Collider` les renvoie vers les autres composants du même `GameObject` (`DispatchCollision` / `DispatchTrigger`). Ils sont appelés à chaque frame de chevauchement. Aucune normale ni profondeur de pénétration n'est transmise aux scripts.
 
 ## Animation
 
