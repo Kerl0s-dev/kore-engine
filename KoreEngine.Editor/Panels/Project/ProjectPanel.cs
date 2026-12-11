@@ -1,8 +1,8 @@
-﻿using System.Diagnostics;
+﻿using ImGuiNET;
+using SDL3;
+using System.Diagnostics;
 using System.Numerics;
 using System.Text.RegularExpressions;
-using ImGuiNET;
-using SDL3;
 
 namespace KoreEngine;
 

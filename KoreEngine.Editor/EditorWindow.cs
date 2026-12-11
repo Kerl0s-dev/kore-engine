@@ -272,7 +272,7 @@ public partial class EditorWindow
         style.WindowBorderSize = 1f;
         style.FrameBorderSize = 0f;
         style.PopupBorderSize = 1f;
-        style.WindowRounding = 0f;                   // 0 recommandé avec docking
+        style.WindowRounding = 0f;
         style.ChildRounding = 3f;
         style.FrameRounding = 3f;
         style.PopupRounding = 3f;
