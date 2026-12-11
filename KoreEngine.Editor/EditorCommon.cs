@@ -191,12 +191,29 @@ public static class EditorIcons
         icons.TryGetValue("folder", out var t) ? t : IntPtr.Zero;
 }
 
+/// <summary>Couleurs et mesures partagées par les widgets maison (gris neutre, cohérentes avec InitializeImGUIStyle).</summary>
+public static class EditorTheme
+{
+    public static readonly System.Numerics.Vector4 Transparent = new(0f, 0f, 0f, 0f);
+    public static readonly System.Numerics.Vector4 Hover = new(0.29f, 0.29f, 0.29f, 1f);
+    public static readonly System.Numerics.Vector4 Pressed = new(0.17f, 0.17f, 0.17f, 1f);
+    public static readonly System.Numerics.Vector4 Selected = new(0.36f, 0.36f, 0.36f, 1f);
+    public static readonly System.Numerics.Vector4 SelectedHover = new(0.42f, 0.42f, 0.42f, 1f);
+    public const float Rounding = 5f;
+}
+
 public class Widgets
 {
+    /// <summary>
+    /// Bouton icône "fantôme" : fond transparent au repos, gris au survol, plus clair quand l'état est actif
+    /// (ex : Play en cours). La taille (FramePadding) reste celle du thème pour ne pas décaler la barre d'outils.
+    /// </summary>
     public static bool IconButton(string iconName, float size, bool highlighted = false)
     {
-        if (highlighted)
-            ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.26f, 0.59f, 0.98f, 0.6f));
+        ImGui.PushStyleVar(ImGuiStyleVar.FrameRounding, EditorTheme.Rounding);
+        ImGui.PushStyleColor(ImGuiCol.Button, highlighted ? EditorTheme.Selected : EditorTheme.Transparent);
+        ImGui.PushStyleColor(ImGuiCol.ButtonHovered, highlighted ? EditorTheme.SelectedHover : EditorTheme.Hover);
+        ImGui.PushStyleColor(ImGuiCol.ButtonActive, EditorTheme.Pressed);
 
         bool clicked;
         IntPtr icon = EditorIcons.Get(iconName);
@@ -211,65 +228,59 @@ public class Widgets
             clicked = ImGui.Button(iconName.Substring(0, 1).ToUpper(), new System.Numerics.Vector2(size, 0));
         }
 
-        if (highlighted)
-            ImGui.PopStyleColor();
+        ImGui.PopStyleColor(3);
+        ImGui.PopStyleVar();
 
         return clicked;
     }
 
+    /// <summary>
+    /// Icône + texte cliquables d'un seul bloc, avec fond arrondi au survol / à l'appui / quand il est sélectionné.
+    /// </summary>
     public static bool IconTextButton(string iconName, float size, bool highlighted = false)
     {
-        bool clicked = false;
+        const float padX = 8f, padY = 4f;   // marge intérieure autour de l'icône et du texte
 
-        // 1. Gestion de la couleur de fond si l'élément est en surbrillance (sélectionné)
-        if (highlighted)
-            ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.26f, 0.59f, 0.98f, 0.6f));
+        float gap = ImGui.GetStyle().ItemInnerSpacing.X;
+        float lineHeight = ImGui.GetTextLineHeight();
+        var itemSize = new System.Numerics.Vector2(
+            padX * 2 + size + gap + ImGui.CalcTextSize(iconName).X,
+            padY * 2 + Math.Max(size, lineHeight));
 
-        // Sauvegarde de la position de départ du curseur à l'écran
-        System.Numerics.Vector2 cursorScreenPos = ImGui.GetCursorScreenPos();
+        // La zone cliquable est posée en premier : c'est elle qui donne l'état survol / appui avant de dessiner le fond.
+        var min = ImGui.GetCursorScreenPos();
+        var max = min + itemSize;
+        bool clicked = ImGui.InvisibleButton($"##btn_{iconName}", itemSize);
+        bool hovered = ImGui.IsItemHovered();
+        bool held = ImGui.IsItemActive();
 
-        // Calcul de la largeur totale nécessaire (Icône + Espacement + Texte)
-        float spacing = ImGui.GetStyle().ItemSpacing.X;
-        float textWidth = ImGui.CalcTextSize(iconName).X;
-        float totalWidth = size + spacing + textWidth;
-        float totalHeight = Math.Max(size, ImGui.GetTextLineHeight());
+        var drawList = ImGui.GetWindowDrawList();
 
-        // 2. Affichage visuel (Icône + Texte)
+        if (held)
+            drawList.AddRectFilled(min, max, ImGui.GetColorU32(EditorTheme.Pressed), EditorTheme.Rounding);
+        else if (hovered)
+            drawList.AddRectFilled(min, max, ImGui.GetColorU32(highlighted ? EditorTheme.SelectedHover : EditorTheme.Hover), EditorTheme.Rounding);
+        else if (highlighted)
+            drawList.AddRectFilled(min, max, ImGui.GetColorU32(EditorTheme.Selected), EditorTheme.Rounding);
+
+        uint textColor = ImGui.GetColorU32(ImGuiCol.Text);
+        var iconMin = new System.Numerics.Vector2(min.X + padX, min.Y + (itemSize.Y - size) * 0.5f);
+
         IntPtr icon = EditorIcons.Get(iconName);
         if (icon != IntPtr.Zero)
         {
-            ImGui.Image(icon, new System.Numerics.Vector2(size, size));
+            drawList.AddImage(icon, iconMin, iconMin + new System.Numerics.Vector2(size, size));
         }
         else
         {
-            // Fallback si l'icône n'existe pas : on affiche une lettre
+            // Fallback si l'icône n'existe pas : une lettre centrée dans le carré de l'icône
             string fallbackText = !string.IsNullOrEmpty(iconName) ? iconName.Substring(0, 1).ToUpper() : "?";
-            ImGui.Button(fallbackText, new System.Numerics.Vector2(size, size));
+            var letterSize = ImGui.CalcTextSize(fallbackText);
+            drawList.AddText(iconMin + (new System.Numerics.Vector2(size, size) - letterSize) * 0.5f, textColor, fallbackText);
         }
 
-        ImGui.SameLine();
-
-        // Centrage vertical optionnel du texte par rapport à l'icône
-        ImGui.SetCursorPosY(ImGui.GetCursorPosY() + (size - ImGui.GetTextLineHeight()) * 0.5f);
-        ImGui.Text(iconName);
-
-        // 3. Zone cliquable globale par-dessus tout le bloc
-        ImGui.SetCursorScreenPos(cursorScreenPos);
-
-        // InvisibleButton va capturer les clics, le survol (hover) et l'état actif sur toute la largeur
-        if (ImGui.InvisibleButton($"##btn_{iconName}", new System.Numerics.Vector2(totalWidth, totalHeight)))
-        {
-            clicked = true;
-        }
-
-        // Effet visuel optionnel : dessiner un fond au survol (hover) ou lorsqu'il est cliqué
-        if (ImGui.IsItemHovered() || highlighted)
-        {
-            // Vous pouvez dessiner un fond personnalisé ici si vous le souhaitez via ImGui.GetWindowDrawList()
-        }
-
-        if (highlighted)
-            ImGui.PopStyleColor();
+        var textPos = new System.Numerics.Vector2(iconMin.X + size + gap, min.Y + (itemSize.Y - lineHeight) * 0.5f);
+        drawList.AddText(textPos, textColor, iconName);
 
         return clicked;
     }
