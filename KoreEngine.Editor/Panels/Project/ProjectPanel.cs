@@ -56,9 +56,9 @@ public partial class ProjectPanel
 
     bool renameError = false;
 
-    float lastRescan = -10f;
+    long lastRescanMs = 0;
 
-    const float RescanInterval = 2f;
+    const long RescanIntervalMs = 1000;
 
     public ProjectPanel()
     {
@@ -122,9 +122,9 @@ public partial class ProjectPanel
 
     public void Draw()
     {
-        // Rescan périodique léger
-        lastRescan += ImGui.GetIO().DeltaTime;
-        if (lastRescan > RescanInterval) { RefreshCurrentDir(); lastRescan = 0f; }
+        // Rescan périodique léger (horloge réelle : le DeltaTime d'ImGui est figé à 0.0001 s, voir ImGuiBackend.NewFrame)
+        long now = Environment.TickCount64;
+        if (now - lastRescanMs > RescanIntervalMs) { RefreshCurrentDir(); lastRescanMs = now; }
 
         // Import en attente (callback depuis un autre thread)
         if (!string.IsNullOrEmpty(pendingImportFile))
