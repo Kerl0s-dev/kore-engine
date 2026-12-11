@@ -46,25 +46,30 @@ Les types restent presque tous dans le namespace plat `KoreEngine` : les dossier
 
 ```text
 KoreEngine.Runtime/
-├── Application/    # GameLoop (boucle du Player), ProjectSettings
-├── Assets/         # AssetMeta, AssetPaths, TextureCache, FontManager, PrefabManager, réglages d'import
-├── Audio/          # AudioManager
-├── Components/     # Transform, puis Rendering/ Physics/ Audio/ Animation/ UI/
-├── Core/           # Component, GameObject, Scene, InspectorField, KoreEvent, Vector2, Color, attributs
-├── Diagnostics/    # Logger, FileLogger (player.log), Gizmo
-├── Input/  Mathematics/  Physics/  Time/
-├── Rendering/      # Renderer, RenderTexture, RenderQueue, PostProcessor, SortingLayers
-│   └── Shaders/    # Shader, ShaderCache, ShaderTemplate, Material, MaterialParamSet
-└── Scenes/         # SceneManager, SceneSerializer
+├── Application/    # GameLoop.cs : boucle du Player, ProjectSettings, Time, Input, KeyCode
+├── Assets/         # Assets.cs : AssetMeta/AssetPaths, réglages d'import, TextureCache, FontManager, PrefabManager
+├── Audio/          # Audio.cs : AudioManager, AudioSource
+├── Components/
+│   ├── Animation/  # Animator.cs (+ AnimationBinder), AnimationClip.cs (+ AnimatorController)
+│   ├── Lighting/   # Lights.cs : DirectionalLight, PointLight, SpotLight, SceneLighting
+│   ├── Rendering/  # Camera.cs, Renderers.cs (RenderableComponent, SpriteRenderer, MeshRenderer, ParticleSystem)
+│   └── UI/         # UI.cs : RectTransform, UICanvas/UIContext, UIElement/UIImage/UIText, UIButton
+├── Core/           # GameObject.cs : attributs, Component, GameObject, Transform ; InspectorField.cs (+ KoreEvent)
+├── Diagnostics/    # Logger.cs : Logger, FileLogger (player.log), Gizmo
+├── Mathematics/    # Math.cs : Vector2/3, Color, Rectangle, Math, Math3D
+├── Physics/        # Physics.cs (Physics, Collider, PhysicsBody, ContactSolver...), CollisionSystem.cs (+ WorldShape), ShapeCollision.cs (+ ShapeRaycast)
+├── Rendering/      # Renderer.cs (+ RenderQueue, Layers), Gpu.cs (contexte, compilateur de shaders, textures), Mesh, MeshPass, ShadowPass (+ ShadowMath), SpriteBatch, PostProcessor
+│   └── Shaders/    # Material.cs (+ MaterialParamSet, ShaderParams), Shader.cs (+ ShaderCache, ShaderTemplate)
+└── Scenes/         # Scene.cs (Scene + SceneManager), SceneSerializer.cs
 
 KoreEngine.Editor/
-├── Build/  Scripting/  Shaders/    # outillage de l'éditeur : BuildService, ScriptCompiler/Watcher, ShaderWatcher
-├── Panels/         # un panneau = une classe ; les plus gros sont découpés en fichiers partiels
-│   ├── Inspector/  Project/  Timeline/
-└── Widgets/  Components/
+├── Build/  Scripting/   # BuildService (+ EnginePaths) ; ScriptCompiler (+ ScriptWatcher, ShaderWatcher)
+├── Panels/              # Hierarchy, UIEditor, GameConsolePanels ; ScenePanel.* ; Inspector/ Project/ Timeline/
+├── EditorWindow.cs, EditorCommon.cs   # EditorCommon : EditorSelection, ProjectContext, EditorIcons, Widgets, EditorCamera
+└── ExternalEditor.cs, ImGuiBackend.cs, Program.cs
 ```
 
-Conventions : un type principal par fichier (un petit enum ou DTO peut rester avec son propriétaire) ; une classe qui dépasse quelques centaines de lignes est découpée en `Classe.Theme.cs` (classe partielle) ; ce qui sert uniquement à l'éditeur (lancer `dotnet`, surveiller des fichiers) ne va jamais dans le Runtime, car celui-ci est embarqué dans chaque jeu exporté.
+Conventions : un fichier par sous-système, qui regroupe les types liés (jusqu'à ~600 lignes) plutôt qu'un fichier par type ; un panneau de l'éditeur très long reste réparti en `Classe.Theme.cs` (classe partielle) ; ce qui sert uniquement à l'éditeur (lancer `dotnet`, surveiller des fichiers) ne va jamais dans le Runtime, car celui-ci est embarqué dans chaque jeu exporté.
 
 ## Séparation Runtime / Editor / Hub
 

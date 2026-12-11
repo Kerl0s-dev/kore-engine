@@ -1,11 +1,12 @@
-﻿using System.Reflection;
+﻿using System.Collections.Concurrent;
+using System.Reflection;
 using System.Runtime.Loader;
 using System.Text;
 using ImGuiNET;
 using KoreEngine;
-using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Text;
+using Microsoft.CodeAnalysis;
 using NVec2 = System.Numerics.Vector2;
 
 namespace KoreEngine;
@@ -298,5 +299,246 @@ public static class CompilationProgressWindow
             ImGui.Text("Please wait while the scripts are being compiled.");
             ImGui.EndPopup();
         }
+    }
+}
+
+public class ScriptWatcher : IDisposable
+{
+    readonly List<FileSystemWatcher> watchers = new();
+
+    volatile bool buildPending = false;
+    float timeSinceChange = 0f;
+    const float BuildDelay = 1.5f;
+
+    string lastError = "";
+    readonly string[] watchDirs;
+
+    int unloadPendingFrames = -1;
+
+    public ScriptWatcher(string projectRoot)
+    {
+        watchDirs = [Path.Combine(projectRoot, "Assets")];
+
+        foreach (var dir in watchDirs.Where(Directory.Exists))
+        {
+            var w = new FileSystemWatcher(dir)
+            {
+                Filter = "*.cs",
+                IncludeSubdirectories = true,
+                NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.Size,
+                EnableRaisingEvents = true
+            };
+            w.Changed += OnChanged;
+            w.Created += OnChanged;
+            w.Deleted += OnChanged;
+            w.Renamed += (s, e) => OnChanged(s, e);
+            watchers.Add(w);
+            Logger.Log($"[ScriptWatcher] Surveillance : {dir}");
+        }
+
+        ScriptCompiler.OnCompileSuccess += OnCompileSuccess;
+        ScriptCompiler.OnCompileError += OnCompileError;
+
+        ReloadAssemblies();
+    }
+
+    void OnChanged(object sender, FileSystemEventArgs e)
+    {
+        buildPending = true;
+        timeSinceChange = 0f;
+        lastError = "";
+        Logger.Log($"[ScriptWatcher] Changement détecté : {Path.GetFileName(e.FullPath)}");
+    }
+
+    void OnCompileSuccess()
+    {
+        lastError = "";
+
+        // 1. Vider la sélection éditeur
+        EditorSelection.Selected = null;
+
+        // 2. Sauvegarder la scène actuelle
+        SceneManager.SaveCurrentScene();
+
+        // 3. Demander le chargement de la nouvelle scène
+        string? scenePath = SceneManager.CurrentScenePath;
+        if (scenePath != null && File.Exists(scenePath))
+        {
+            SceneManager.LoadSceneFromFile(scenePath);
+            Logger.Log($"[ScriptWatcher] Scène en attente de rechargement : {Path.GetFileNameWithoutExtension(scenePath)}");
+        }
+
+        // 4. Attendre 5 frames avant de forcer le déchargement pour s'assurer que le rechargement UI est terminé
+        unloadPendingFrames = 5;
+    }
+
+    void OnCompileError()
+    {
+        Logger.Error($"[ScriptWatcher] Erreur : {lastError}");
+    }
+
+    public void FinalizeUnloadIfPending()
+    {
+        if (unloadPendingFrames < 0) return;
+
+        if (unloadPendingFrames > 0)
+        {
+            unloadPendingFrames--;
+            return;
+        }
+
+        unloadPendingFrames = -1;
+        ScriptCompiler.FinalizeUnload();
+    }
+
+    public void Update()
+    {
+        // Vérifier si le compilateur a terminé et signalé un succès en arrière-plan
+        if (ScriptCompiler.PendingSuccessNotification)
+        {
+            ScriptCompiler.PendingSuccessNotification = false;
+
+            // 1. Force l'événement de succès (ce qui déclenchera componentTypes = null si l'inspecteur est abonné)
+            ScriptCompiler.RaiseCompileSuccess();
+
+            // 2. Optionnel : Appeler FinalizeUnload pour vérifier s'il y a des fuites d'ALC dans la console
+            ScriptCompiler.FinalizeUnload();
+
+            Logger.Sucess("[Editor] Hot Reload appliqué avec succès !");
+        }
+
+        if (ScriptCompiler.PendingErrorNotification)
+        {
+            ScriptCompiler.PendingErrorNotification = false;
+            Logger.Error($"[Editor] Erreur interceptée : {lastError}");
+            ScriptCompiler.RaiseCompileError();
+            Logger.Error("[Editor] Erreur lors du Hot Reload.");
+        }
+
+        if (!buildPending || ScriptCompiler.IsCompiling) return;
+
+        timeSinceChange += Time.deltaTime;
+        if (timeSinceChange < BuildDelay) return;
+
+        buildPending = false;
+        ReloadAssemblies();
+    }
+
+    public void ReloadAssemblies() => ScriptCompiler.CompileScripts(watchDirs);
+
+    public void Dispose()
+    {
+        ScriptCompiler.OnCompileSuccess -= OnCompileSuccess;
+        ScriptCompiler.OnCompileError -= OnCompileError;
+
+        foreach (var w in watchers)
+        {
+            w.EnableRaisingEvents = false;
+            w.Dispose();
+        }
+    }
+}
+
+/// <summary>
+/// Rechargement à chaud des shaders : surveille les fichiers .shader et .kmat de Assets/ et Packages/,
+/// et les recompile dès qu'ils sont enregistrés (même modèle que ScriptWatcher).
+/// </summary>
+public class ShaderWatcher : IDisposable
+{
+    readonly List<FileSystemWatcher> watchers = new();
+
+    // Les événements arrivent sur un autre thread : on ne fait que noter les chemins, le rechargement
+    // se fait dans Update(), sur le thread de rendu.
+    readonly ConcurrentDictionary<string, byte> pending = new();
+    volatile bool changed;
+    float timeSinceChange;
+
+    // Les éditeurs enregistrent souvent en plusieurs étapes : on attend que ça se calme
+    const float Delay = 0.3f;
+
+    public ShaderWatcher(string projectRoot)
+    {
+        foreach (var folder in new[] { "Assets", "Packages" })
+        {
+            string dir = Path.Combine(projectRoot, folder);
+            if (!Directory.Exists(dir)) continue;
+
+            var watcher = new FileSystemWatcher(dir)
+            {
+                IncludeSubdirectories = true,
+                NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.Size,
+                EnableRaisingEvents = true
+            };
+            watcher.Filters.Add("*.shader");
+            watcher.Filters.Add("*.kmat");
+
+            watcher.Changed += OnChanged;
+            watcher.Created += OnChanged;
+            watcher.Renamed += (s, e) => OnChanged(s, e);
+            watchers.Add(watcher);
+        }
+    }
+
+    void OnChanged(object sender, FileSystemEventArgs e)
+    {
+        pending[e.FullPath] = 0;
+        timeSinceChange = 0f;
+        changed = true;
+    }
+
+    /// <summary>À appeler une fois par frame, avant le rendu.</summary>
+    public void Update()
+    {
+        if (!changed) return;
+
+        timeSinceChange += Time.deltaTime;
+        if (timeSinceChange < Delay) return;
+
+        changed = false;
+        var paths = pending.Keys.ToList();
+        pending.Clear();
+
+        bool materialChanged = false;
+
+        foreach (var path in paths)
+        {
+            try
+            {
+                if (path.EndsWith(".kmat", StringComparison.OrdinalIgnoreCase))
+                    materialChanged = true;
+                else
+                    ShaderCache.Reload(path);
+            }
+            catch (IOException)
+            {
+                // Fichier encore verrouillé par l'éditeur de texte : on réessaie au prochain tour
+                pending[path] = 0;
+                timeSinceChange = 0f;
+                changed = true;
+            }
+            catch (Exception ex)
+            {
+                Logger.Error($"[Shader] Rechargement de '{path}' : {ex}");
+            }
+        }
+
+        if (materialChanged)
+        {
+            try
+            {
+                MaterialCache.Clear();   // les matériaux sont relus au prochain usage
+                Logger.Log("[Material] Matériaux rechargés");
+            }
+            catch (Exception ex)
+            {
+                Logger.Error($"[Material] Rechargement : {ex}");
+            }
+        }
+    }
+
+    public void Dispose()
+    {
+        foreach (var w in watchers) w.Dispose();
+        watchers.Clear();
     }
 }

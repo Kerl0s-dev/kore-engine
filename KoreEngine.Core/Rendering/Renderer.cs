@@ -1,4 +1,6 @@
-﻿using SDL3;
+﻿using System.Drawing;
+using KoreEngine.UI;
+using SDL3;
 
 namespace KoreEngine;
 
@@ -432,5 +434,192 @@ public class Renderer
         var s0 = cam.WorldToScreen(p);
         var s1 = cam.WorldToScreen(q);
         DrawLine(s0.X, s0.Y, s1.X, s1.Y, r, g, b, a);
+    }
+}
+
+/// <summary>
+/// Liste de rendu d'une caméra, comme le pipeline de Unity : rassembler les renderers, éliminer ceux qui sont
+/// hors champ ou masqués par le Culling Mask, trier, puis dessiner.
+/// Ordre : Sorting Layer, puis Order in Layer, puis ordre de la hiérarchie (départage les égalités).
+/// </summary>
+public sealed class RenderQueue
+{
+    struct Entry
+    {
+        public RenderableComponent Renderer;
+        public int Layer;
+        public int Order;
+        public int Sequence;
+    }
+
+    readonly List<Entry> entries = new();
+
+    /// <summary>Nombre de renderers dessinés lors du dernier rendu.</summary>
+    public int DrawnCount { get; private set; }
+
+    /// <summary>Nombre de renderers éliminés (hors champ) lors du dernier rendu.</summary>
+    public int CulledCount { get; private set; }
+
+    public void RenderWorld(Scene scene, Renderer renderer, Camera camera)
+    {
+        entries.Clear();
+        CulledCount = 0;
+
+        RectangleF view = camera.BoundsMeters;
+        int sequence = 0;
+
+        foreach (var root in scene.RootObjects)
+            Gather(root, camera, view, ref sequence);
+
+        entries.Sort(Compare);
+
+        foreach (var entry in entries)
+            entry.Renderer.Render(renderer, camera);
+
+        DrawnCount = entries.Count;
+    }
+
+    void Gather(GameObject obj, Camera camera, RectangleF view, ref int sequence)
+    {
+        if (!obj.Enabled) return;
+
+        // Le layer s'applique à l'objet lui-même : ses enfants peuvent être sur un autre layer
+        bool layerVisible = (camera.CullingMask & (1 << (obj.Layer & 31))) != 0;
+        if (layerVisible)
+        {
+            foreach (var component in obj.Components)
+            {
+                if (component is not RenderableComponent renderer) continue;
+
+                if (renderer.TryGetWorldBounds(out var bounds) && !bounds.IntersectsWith(view))
+                {
+                    CulledCount++;
+                    continue;
+                }
+
+                entries.Add(new Entry
+                {
+                    Renderer = renderer,
+                    Layer = SortingLayers.IndexOf(renderer.SortingLayer),
+                    Order = renderer.SortingOrder,
+                    Sequence = sequence++
+                });
+            }
+        }
+
+        foreach (var child in obj.children)
+            Gather(child, camera, view, ref sequence);
+    }
+
+    static int Compare(Entry a, Entry b)
+    {
+        int c = a.Layer.CompareTo(b.Layer);
+        if (c != 0) return c;
+        c = a.Order.CompareTo(b.Order);
+        if (c != 0) return c;
+        return a.Sequence.CompareTo(b.Sequence);
+    }
+
+    // ---------------------------------------------------------------
+    // Sélection à la souris (éditeur) : de l'objet le plus au-dessus au plus en dessous
+    // ---------------------------------------------------------------
+
+    /// <summary>
+    /// Objets de la scène du plus visible au moins visible, dans le même ordre que le rendu :
+    /// l'UI (dessinée en overlay) d'abord, puis les renderers du monde du plus haut Sorting Layer / Order au plus bas.
+    /// </summary>
+    public static IEnumerable<GameObject> TopToBottom(Scene scene)
+    {
+        var list = new List<(GameObject Object, int Layer, int Order, int Sequence)>();
+        int sequence = 0;
+
+        foreach (var obj in scene.AllObjects)
+        {
+            var (layer, order) = SortKey(obj);
+            list.Add((obj, layer, order, sequence++));
+        }
+
+        list.Sort((a, b) =>
+        {
+            int c = b.Layer.CompareTo(a.Layer);
+            if (c != 0) return c;
+            c = b.Order.CompareTo(a.Order);
+            if (c != 0) return c;
+            return b.Sequence.CompareTo(a.Sequence);
+        });
+
+        return list.Select(t => t.Object);
+    }
+
+    static (int Layer, int Order) SortKey(GameObject obj)
+    {
+        if (obj.GetComponent<UIElement>() != null)
+            return (int.MaxValue, 0);
+
+        foreach (var component in obj.Components)
+            if (component is RenderableComponent renderer)
+                return (SortingLayers.IndexOf(renderer.SortingLayer), renderer.SortingOrder);
+
+        return (0, 0);
+    }
+}
+
+/// <summary>Noms des 32 layers d'objets (GameObject.Layer), utilisés par le Culling Mask des caméras.</summary>
+public static class LayerNames
+{
+    public static readonly string[] All = Enumerable.Range(0, 32)
+        .Select(i => i == 0 ? "Default" : $"Layer {i}")
+        .ToArray();
+}
+
+/// <summary>
+/// Liste ordonnée des Sorting Layers du projet, lue dans Assets/SortingLayers.txt (un nom par ligne,
+/// du plus loin au plus proche). "Default" existe toujours : s'il n'est pas dans le fichier, il passe en premier.
+/// Un nom inconnu est traité comme "Default".
+/// </summary>
+public static class SortingLayers
+{
+    static readonly List<string> names = new() { "Default" };
+    static readonly Dictionary<string, int> indices = new() { ["Default"] = 0 };
+    static string? loadedFrom;
+
+    public static IReadOnlyList<string> Names
+    {
+        get { EnsureLoaded(); return names; }
+    }
+
+    public static int IndexOf(string? name)
+    {
+        EnsureLoaded();
+        return name != null && indices.TryGetValue(name, out int i) ? i : indices["Default"];
+    }
+
+    /// <summary>Force la relecture du fichier au prochain accès.</summary>
+    public static void Reload() => loadedFrom = null;
+
+    static void EnsureLoaded()
+    {
+        string file = Path.Combine(SceneManager.AssetsDirectory ?? "", "SortingLayers.txt");
+        if (loadedFrom == file) return;
+        loadedFrom = file;
+
+        names.Clear();
+        indices.Clear();
+
+        if (File.Exists(file))
+        {
+            foreach (var raw in File.ReadAllLines(file))
+            {
+                string name = raw.Trim();
+                if (name.Length > 0 && !names.Contains(name))
+                    names.Add(name);
+            }
+        }
+
+        if (!names.Contains("Default"))
+            names.Insert(0, "Default");
+
+        for (int i = 0; i < names.Count; i++)
+            indices[names[i]] = i;
     }
 }

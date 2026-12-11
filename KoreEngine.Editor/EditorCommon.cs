@@ -1,0 +1,423 @@
+﻿using System.Numerics;
+using ImGuiNET;
+using SDL3;
+
+namespace KoreEngine;
+
+public enum GizmoMode { Move, Rotate, Scale }
+public enum GizmoSpace { Local, World }
+
+/// <summary>
+/// Source de vérité unique pour la sélection courante dans l'éditeur.
+/// HierarchyPanel écrit dedans, InspectorPanel lit dedans.
+/// Statique pour éviter de faire passer une référence partout.
+///
+/// Deux sélections mutuellement exclusives : un objet de la scène (Selected) ou un asset du
+/// Project Panel (SelectedAssetPath). Sélectionner l'un vide l'autre.
+/// </summary>
+public static class EditorSelection
+{
+    static EditorSelection()
+    {
+        // SceneManager ne connaît pas EditorSelection (Runtime ne doit
+        // rien savoir de l'Editor) — c'est l'Editor qui s'abonne pour
+        // vider la sélection à chaque changement de scène.
+        SceneManager.OnSceneChanging += () => Selected = null;
+    }
+
+    static GameObject? selected;
+    static string? selectedAssetPath;
+
+    public static GameObject? Selected
+    {
+        get => selected;
+        set { selected = value; if (value != null) selectedAssetPath = null; }
+    }
+
+    /// <summary>Chemin complet de l'asset sélectionné dans le Project Panel (null = aucun).</summary>
+    public static string? SelectedAssetPath
+    {
+        get => selectedAssetPath;
+        set { selectedAssetPath = value; if (value != null) selected = null; }
+    }
+
+    // Objet en cours de drag depuis la hiérarchie — lu par InspectorPanel
+    // pour les champs de type GameObject/Component assignables par drop.
+    public static GameObject? DraggedObject { get; set; }
+
+    public static void ClearIfDeleted(GameObject obj)
+    {
+        if (Selected == obj) Selected = null;
+        if (DraggedObject == obj) DraggedObject = null;
+    }
+
+    public static GizmoMode ActiveGizmoMode { get; set; } = GizmoMode.Move;
+    public static GizmoSpace ActiveGizmoSpace { get; set; } = GizmoSpace.World;
+}
+
+/// <summary>
+/// Projet ouvert dans l'éditeur. L'éditeur est un exécutable unique pour tous les projets :
+/// le Hub le lance avec "--project &lt;dossier&gt;", et tout ce qui dépendait jusqu'ici du dossier
+/// courant (racine du projet, imgui.ini, scripts compilés) part de cette racine.
+/// </summary>
+public static class ProjectContext
+{
+    /// <summary>Dossier racine du projet (celui qui contient Assets/).</summary>
+    public static string Root { get; private set; } = "";
+
+    /// <summary>Nom du projet : celui de son dossier (le Hub crée le dossier à ce nom).</summary>
+    public static string Name { get; private set; } = "";
+
+    public static bool IsOpen => Root.Length > 0;
+
+    public static string AssetsDirectory => Path.Combine(Root, "Assets");
+
+    /// <summary>Fichiers générés par l'éditeur (scripts compilés...), à ne pas versionner.</summary>
+    public static string LibraryDirectory => Path.Combine(Root, "Library");
+
+    public static void Open(string projectPath)
+    {
+        Root = Path.GetFullPath(projectPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        Name = Path.GetFileName(Root);
+
+        // ImGui écrit imgui.ini dans le dossier courant : chaque projet garde ainsi sa propre disposition de fenêtres
+        Directory.SetCurrentDirectory(Root);
+
+        MigrateLegacyLayout();
+    }
+
+    // Avant l'éditeur unique, imgui.ini vivait dans bin/Release/net10.0 du projet : on le récupère une fois
+    static void MigrateLegacyLayout()
+    {
+        string layout = Path.Combine(Root, "imgui.ini");
+        string legacy = Path.Combine(Root, "bin", "Release", "net10.0", "imgui.ini");
+
+        if (!File.Exists(layout) && File.Exists(legacy))
+        {
+            try { File.Copy(legacy, layout); }
+            catch { /* disposition par défaut : pas bloquant */ }
+        }
+    }
+}
+
+/// <summary>
+/// Cache des icônes de l'éditeur chargées depuis Assets/Editor/Icons/.
+/// Convention : folder.png, cs.png, kscene.png, wav.png, png.png, default.png
+/// Si une icône est manquante, retourne IntPtr.Zero (fallback vers le placeholder).
+/// </summary>
+public static class EditorIcons
+{
+    static Renderer? renderer;
+    static readonly Dictionary<string, IntPtr> icons = new();
+
+    // Noms de fichiers à charger (sans extension .png)
+    static readonly string[] IconNames =
+    {
+        "default", "folder",                               // Base
+        "cs", "kscene", "kprefab",                         // Scripts, scènes, prefabs
+        "audio", "font", "animation", "shader",            // Catégories d'assets
+        "play", "stop", "pause", "step", "local", "world", // Boutons de l'éditeur
+        "camera"                                           // Gizmos
+    };
+
+    // Extension (sans point, minuscules) -> nom d'icône. Absente = même nom que l'extension.
+    static readonly Dictionary<string, string> ExtensionToIcon = new()
+    {
+        ["wav"] = "audio",
+        ["mp3"] = "audio",
+        ["ogg"] = "audio",
+        ["flac"] = "audio",
+        ["ttf"] = "font",
+        ["otf"] = "font",
+        ["kanim"] = "animation"
+    };
+
+    /// <summary>Retourne l'icône exacte, ou IntPtr.Zero — sans repli vers "default".</summary>
+    public static IntPtr GetExact(string name) =>
+        icons.TryGetValue(name.ToLowerInvariant(), out var t) ? t : IntPtr.Zero;
+
+    public static void Init(Renderer r)
+    {
+        renderer = r;
+        LoadAll();
+    }
+
+    static void LoadAll()
+    {
+        if (renderer == null) return;
+
+        // Les icônes vivent à côté de l'exécutable de l'éditeur, pas dans le projet
+        string root = Path.Combine(AppContext.BaseDirectory, "Icons");
+        if (!Directory.Exists(root))
+        {
+            Logger.Warning($"[EditorIcons] Dossier d'icônes introuvable : {root}");
+            return;
+        }
+
+        foreach (var name in IconNames)
+        {
+            string path = Path.Combine(root, $"{name}.png");
+            if (!File.Exists(path)) continue;
+
+            try
+            {
+                var tex = renderer.LoadTexture(path);
+                if (tex != IntPtr.Zero)
+                {
+                    SDL.SetTextureScaleMode(tex, SDL.ScaleMode.Linear);
+                    icons[name] = tex;
+                }
+            }
+            catch { /* icône manquante ou invalide, on ignore */ }
+        }
+    }
+
+    /// <summary>
+    /// Retourne l'icône pour une extension donnée (sans le point).
+    /// Retourne l'icône "default" si l'extension n'a pas d'icône dédiée.
+    /// Retourne IntPtr.Zero si aucune icône n'est disponible.
+    /// </summary>
+    public static IntPtr Get(string extOrName)
+    {
+        string key = extOrName.ToLowerInvariant().TrimStart('.');
+        if (ExtensionToIcon.TryGetValue(key, out var mapped)) key = mapped;
+
+        if (icons.TryGetValue(key, out var tex)) return tex;
+        if (icons.TryGetValue("default", out var def)) return def;
+        return IntPtr.Zero;
+    }
+
+    public static IntPtr Folder =>
+        icons.TryGetValue("folder", out var t) ? t : IntPtr.Zero;
+}
+
+public class Widgets
+{
+    public static bool IconButton(string iconName, float size, bool highlighted = false)
+    {
+        if (highlighted)
+            ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.26f, 0.59f, 0.98f, 0.6f));
+
+        bool clicked;
+        IntPtr icon = EditorIcons.Get(iconName);
+
+        if (icon != IntPtr.Zero)
+        {
+            clicked = ImGui.ImageButton($"##{iconName}", icon, new System.Numerics.Vector2(size, size));
+        }
+        else
+        {
+            // Fallback si l'icône n'existe pas encore sur disque
+            clicked = ImGui.Button(iconName.Substring(0, 1).ToUpper(), new System.Numerics.Vector2(size, 0));
+        }
+
+        if (highlighted)
+            ImGui.PopStyleColor();
+
+        return clicked;
+    }
+
+    public static bool IconTextButton(string iconName, float size, bool highlighted = false)
+    {
+        bool clicked = false;
+
+        // 1. Gestion de la couleur de fond si l'élément est en surbrillance (sélectionné)
+        if (highlighted)
+            ImGui.PushStyleColor(ImGuiCol.Button, new Vector4(0.26f, 0.59f, 0.98f, 0.6f));
+
+        // Sauvegarde de la position de départ du curseur à l'écran
+        System.Numerics.Vector2 cursorScreenPos = ImGui.GetCursorScreenPos();
+
+        // Calcul de la largeur totale nécessaire (Icône + Espacement + Texte)
+        float spacing = ImGui.GetStyle().ItemSpacing.X;
+        float textWidth = ImGui.CalcTextSize(iconName).X;
+        float totalWidth = size + spacing + textWidth;
+        float totalHeight = Math.Max(size, ImGui.GetTextLineHeight());
+
+        // 2. Affichage visuel (Icône + Texte)
+        IntPtr icon = EditorIcons.Get(iconName);
+        if (icon != IntPtr.Zero)
+        {
+            ImGui.Image(icon, new System.Numerics.Vector2(size, size));
+        }
+        else
+        {
+            // Fallback si l'icône n'existe pas : on affiche une lettre
+            string fallbackText = !string.IsNullOrEmpty(iconName) ? iconName.Substring(0, 1).ToUpper() : "?";
+            ImGui.Button(fallbackText, new System.Numerics.Vector2(size, size));
+        }
+
+        ImGui.SameLine();
+
+        // Centrage vertical optionnel du texte par rapport à l'icône
+        ImGui.SetCursorPosY(ImGui.GetCursorPosY() + (size - ImGui.GetTextLineHeight()) * 0.5f);
+        ImGui.Text(iconName);
+
+        // 3. Zone cliquable globale par-dessus tout le bloc
+        ImGui.SetCursorScreenPos(cursorScreenPos);
+
+        // InvisibleButton va capturer les clics, le survol (hover) et l'état actif sur toute la largeur
+        if (ImGui.InvisibleButton($"##btn_{iconName}", new System.Numerics.Vector2(totalWidth, totalHeight)))
+        {
+            clicked = true;
+        }
+
+        // Effet visuel optionnel : dessiner un fond au survol (hover) ou lorsqu'il est cliqué
+        if (ImGui.IsItemHovered() || highlighted)
+        {
+            // Vous pouvez dessiner un fond personnalisé ici si vous le souhaitez via ImGui.GetWindowDrawList()
+        }
+
+        if (highlighted)
+            ImGui.PopStyleColor();
+
+        return clicked;
+    }
+}
+
+/// <summary>
+/// Caméra de l'éditeur, indépendante de la caméra de jeu : jamais attachée à un GameObject.
+///
+/// Deux modes :
+///  - 2D (par défaut) : orthographique, vue de face (regarde +Z). Pan et zoom comme avant, pilotés par ScenePanel.
+///  - 3D : perspective, qui tourne autour d'un pivot (orbite) ou se déplace librement (vol).
+///    L'état est (Pivot, Yaw, Pitch, Distance) : la caméra est placée à Distance derrière le pivot.
+/// </summary>
+public class EditorCamera : Camera
+{
+    public bool Is3D { get; private set; } = true; // true = perspective, false = orthographique
+
+    /// <summary>Point regardé et centre de l'orbite (monde).</summary>
+    public Vector3 Pivot;
+
+    /// <summary>Lacet en degrés (rotation autour de Y).</summary>
+    public float Yaw;
+
+    /// <summary>Tangage en degrés : positif = regarde vers le bas (convention Unity).</summary>
+    public float Pitch;
+
+    /// <summary>Distance caméra - pivot.</summary>
+    public float Distance = 8f;
+
+    public const float PitchLimit = 89f;
+    const float MinDistance = 0.05f;
+    const float MaxDistance = 5000f;
+
+    public EditorCamera(int viewWidth, int viewHeight) : base(viewWidth, viewHeight)
+    {
+        FieldOfView = 60f;
+        NearClip = 0.05f;
+        FarClip = 2000f;
+    }
+
+    Quaternion Orientation => Math3D.EulerToQuaternion(new Vector3(Pitch, Yaw, 0f));
+
+    public Vector3 Forward => System.Numerics.Vector3.Transform(System.Numerics.Vector3.UnitZ, Orientation).ToKore();
+    public Vector3 Right => System.Numerics.Vector3.Transform(System.Numerics.Vector3.UnitX, Orientation).ToKore();
+    public Vector3 Up => System.Numerics.Vector3.Transform(System.Numerics.Vector3.UnitY, Orientation).ToKore();
+
+    float TanHalfFov => MathF.Tan(FieldOfView * 0.5f * Math3D.Deg2Rad);
+
+    public void Reset()
+    {
+        if (Is3D)
+        {
+            Pivot = Vector3.Zero;
+            Yaw = 0f;
+            Pitch = 20f;
+            Distance = 8f;
+            ApplyOrbit();
+        }
+        else
+        {
+            Position = Vector2.Zero;
+            Zoom = 1f;
+        }
+    }
+
+    /// <summary>
+    /// Bascule 2D / 3D en gardant le même cadrage : la vue 3D de départ regarde de face, à la distance où la
+    /// perspective montre la même hauteur que la vue orthographique ; le retour 2D fait l'inverse.
+    /// </summary>
+    public void SetMode3D(bool enable)
+    {
+        if (enable == Is3D) return;
+
+        if (enable)
+        {
+            float halfHeight = ViewHeight > 0 && Zoom > 0f ? ViewHeight / (2f * Zoom * Renderer.PixelsPerUnit) : OrthographicSize;
+
+            Pivot = new Vector3(Position.X, Position.Y, 0f);
+            Distance = Math.Clamp(halfHeight / TanHalfFov, 0.5f, MaxDistance);
+            Yaw = 0f;
+            Pitch = 0f;
+            Projection = CameraProjection.Perspective;
+            Is3D = true;
+            ApplyOrbit();
+        }
+        else
+        {
+            float halfHeight = Distance * TanHalfFov;
+
+            Projection = CameraProjection.Orthographic;
+            Is3D = false;
+            EulerAngles = Vector3.Zero;
+            Position3 = new Vector3(Pivot.X, Pivot.Y, 0f);
+            if (ViewHeight > 0 && halfHeight > 0f)
+                Zoom = Math.Clamp(ViewHeight / (2f * halfHeight * Renderer.PixelsPerUnit), 0.05f, 20f);
+        }
+    }
+
+    /// <summary>Place la caméra à partir de (Pivot, Yaw, Pitch, Distance).</summary>
+    public void ApplyOrbit()
+    {
+        Pitch = Math.Clamp(Pitch, -PitchLimit, PitchLimit);
+        Distance = Math.Clamp(Distance, MinDistance, MaxDistance);
+
+        EulerAngles = new Vector3(Pitch, Yaw, 0f);
+        Position3 = Pivot - Forward * Distance;
+    }
+
+    /// <summary>Regard libre (clic droit) : la caméra tourne sur place, le pivot suit.</summary>
+    public void Look(float deltaX, float deltaY)
+    {
+        var position = Position3;
+        Yaw += deltaX * 0.15f;
+        Pitch = Math.Clamp(Pitch + deltaY * 0.15f, -PitchLimit, PitchLimit);
+        Pivot = position + Forward * Distance;
+        ApplyOrbit();
+    }
+
+    /// <summary>Translation dans le plan de l'écran (clic molette) : le point sous la souris suit le curseur.</summary>
+    public void Pan(float deltaX, float deltaY)
+    {
+        if (ViewHeight <= 0) return;
+
+        float unitsPerPixel = 2f * Distance * TanHalfFov / ViewHeight;
+        Pivot += Right * (-deltaX * unitsPerPixel) + Up * (deltaY * unitsPerPixel);
+        ApplyOrbit();
+    }
+
+    /// <summary>Rapproche ou éloigne la caméra du pivot (molette) : une exponentielle, pour un zoom régulier à toute échelle.</summary>
+    public void Dolly(float wheel)
+    {
+        Distance *= MathF.Pow(0.9f, wheel);
+        ApplyOrbit();
+    }
+
+    /// <summary>Déplacement en vol : droite / haut (axe Y du monde) / avant, en unités monde.</summary>
+    public void Fly(float right, float up, float forward)
+    {
+        var position = Position3 + Right * right + Vector3.Up * up + Forward * forward;
+        Pivot = position + Forward * Distance;
+        ApplyOrbit();
+    }
+
+    /// <summary>Cadre un objet : le pivot se place dessus, à la distance où sa sphère englobante remplit environ la vue.</summary>
+    public void Focus(Vector3 target, float radius)
+    {
+        Pivot = target;
+        Distance = Math.Max(1f, radius / MathF.Sin(FieldOfView * 0.5f * Math3D.Deg2Rad) * 1.2f);
+        ApplyOrbit();
+    }
+}
