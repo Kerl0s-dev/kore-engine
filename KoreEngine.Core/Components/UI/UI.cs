@@ -286,8 +286,7 @@ public class UIText : UIElement
         // Échelle uniforme avec le Canvas : le texte suit la résolution
         float scale = Canvas != null ? MathF.Min(Canvas.ScaleX, Canvas.ScaleY) : 1f;
 
-        FontManager.DrawText(f, Text, centerX, centerY,
-            (byte)color.R, (byte)color.G, (byte)color.B, (byte)color.A, scale);
+        FontManager.DrawText(f, Text, centerX, centerY, (byte)color.R, (byte)color.G, (byte)color.B, (byte)color.A, scale);
     }
 
     IntPtr GetFont()

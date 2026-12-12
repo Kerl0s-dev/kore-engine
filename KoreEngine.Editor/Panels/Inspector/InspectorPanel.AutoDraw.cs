@@ -317,14 +317,22 @@ partial class InspectorPanel
 
     static void RefreshAssetFiles() => assetFiles = ProjectPanel.GetAllProjectFiles();
 
+    /// <summary>
+    /// Recherche des pickers, stricte : le texte saisi doit correspondre au DÉBUT du nom
+    /// ("i" trouve "image_porte" mais pas "chaise", et "porte" ne trouve pas "image_porte").
+    /// </summary>
+    internal static bool MatchesSearch(string name, string filter) =>
+        filter.Length == 0 || name.StartsWith(filter, StringComparison.OrdinalIgnoreCase);
+
+    // Le nom est comparé sans son extension : sinon "p" trouverait tous les ".png"
     static IEnumerable<string> FilterAssets(string[] extensions, string filter) =>
         (assetFiles ?? Enumerable.Empty<string>()).Where(p =>
             extensions.Contains(Path.GetExtension(p).ToLowerInvariant()) &&
-            (filter.Length == 0 || Path.GetFileName(p).ToLowerInvariant().Contains(filter)));
+            MatchesSearch(Path.GetFileNameWithoutExtension(p), filter));
 
     static IEnumerable<GameObject> SceneObjects(string filter) =>
         (SceneManager.Current?.AllObjects ?? Enumerable.Empty<GameObject>())
-            .Where(o => filter.Length == 0 || o.Name.ToLowerInvariant().Contains(filter));
+            .Where(o => MatchesSearch(o.Name, filter));
 
     /// <summary>
     /// Ligne commune à tous les pickers : libellé à gauche ; à droite, aperçu optionnel +
@@ -476,21 +484,33 @@ partial class InspectorPanel
                 // On compare par FullName pour survivre aux changements d'AssemblyLoadContext
                 return cType.FullName == type.FullName || type.IsAssignableFrom(cType);
             })
-            .Where(c => filter.Length == 0 || c.GetType().Name.ToLowerInvariant().Contains(filter) || c.gameObject.Name.ToLowerInvariant().Contains(filter)),
+            .Where(c => MatchesSearch(c.GetType().Name, filter) || MatchesSearch(c.gameObject.Name, filter)),
         noneLabel: $"None ({type.Name})");
 
     public static T? DrawComponentField<T>(string label, T? current, string? id = null) where T : Component =>
         (T?)DrawComponentPicker(label, id ?? $"comp_{label}_{typeof(T).Name}", typeof(T), current);
 
-    /// <summary>Picker de fichier filtré par extensions (audio, polices, …). Retourne "" pour None.</summary>
-    public static string DrawAssetPathField(string label, string currentPath, string[] extensions, string id) =>
-        DrawPicker(label, $"asset_{id}",
-            string.IsNullOrEmpty(currentPath) ? null : currentPath,
+    /// <summary>
+    /// Picker de fichier filtré par extensions (audio, polices, …). Retourne "" pour None.
+    /// Quand les extensions sont toutes des images, il a les mêmes aperçus que le picker de textures :
+    /// miniature de la valeur actuelle dans le champ, grille de miniatures dans la popup.
+    /// </summary>
+    public static string DrawAssetPathField(string label, string currentPath, string[] extensions, string id)
+    {
+        bool images = extensions.Length > 0
+            && extensions.All(e => ImageExtensions.Contains(e, StringComparer.OrdinalIgnoreCase));
+        bool hasPath = !string.IsNullOrEmpty(currentPath);
+
+        return DrawPicker(label, $"asset_{id}",
+            hasPath ? currentPath : null,
             p => Path.GetFileName(p),
             filter => FilterAssets(extensions, filter),
             tooltip: p => p,
+            preview: images ? _ => TextureCache.Get(currentPath) : null,
+            drawItems: images ? DrawTextureGrid : null,
             onOpen: RefreshAssetFiles,
-            popupSize: new System.Numerics.Vector2(280, 320)) ?? "";
+            popupSize: images ? new System.Numerics.Vector2(360, 400) : new System.Numerics.Vector2(280, 320)) ?? "";
+    }
 
     public static (IntPtr texture, string path) DrawTextureField(
         string label, IntPtr currentTexture, string currentPath, string? id = null)
@@ -511,11 +531,34 @@ partial class InspectorPanel
         return (currentTexture, newPath);
     }
 
+    // Noms de fichiers raccourcis à la largeur d'une vignette (calculés une seule fois par nom)
+    static readonly Dictionary<string, string> thumbLabels = new();
+
+    static string ThumbLabel(string fileName, float maxWidth)
+    {
+        if (thumbLabels.TryGetValue(fileName, out var cached)) return cached;
+
+        string label = fileName;
+        if (ImGui.CalcTextSize(label).X > maxWidth)
+        {
+            while (label.Length > 1 && ImGui.CalcTextSize(label + "...").X > maxWidth)
+                label = label[..^1];
+            label += "...";
+        }
+
+        thumbLabels[fileName] = label;
+        return label;
+    }
+
     static void DrawTextureGrid(IEnumerable<string> paths, Action<string> pick)
     {
         const float thumbSize = 64f;
-        const float padding = 8f;
-        int cols = Math.Max(1, (int)(ImGui.GetContentRegionAvail().X / (thumbSize + padding)));
+        var style = ImGui.GetStyle();
+
+        // Chaque cellule fait exactement thumbSize de large (le nom est raccourci pour ne jamais l'élargir), plus
+        // l'espacement entre cellules. On réserve la place de la scrollbar verticale pour ne rien couper quand elle apparaît.
+        float usable = ImGui.GetContentRegionAvail().X - style.ScrollbarSize;
+        int cols = Math.Max(1, (int)((usable + style.ItemSpacing.X) / (thumbSize + style.ItemSpacing.X)));
         int col = 0;
 
         foreach (var path in paths)
@@ -536,7 +579,7 @@ partial class InspectorPanel
                     new System.Numerics.Vector2(pos.X + thumbSize, pos.Y + thumbSize), 0xFF333333);
             }
 
-            ImGui.TextUnformatted(Path.GetFileName(path));
+            ImGui.TextUnformatted(ThumbLabel(Path.GetFileName(path), thumbSize));
             ImGui.EndGroup();
 
             if (ImGui.IsItemClicked()) pick(path);

@@ -239,8 +239,7 @@ public static class FontManager
     const int MaxCachedTexts = 256;
     static readonly Dictionary<(IntPtr Font, string Text, uint Color), (IntPtr Texture, int W, int H)> textCache = new();
 
-    public static void DrawText(IntPtr fontHandle, string content, float x, float y,
-        byte r, byte g, byte b, byte a = 255, float scale = 1f)
+    public static void DrawText(IntPtr fontHandle, string content, float x, float y, byte r, byte g, byte b, byte a = 255, float scale = 1f)
     {
         if (!TryGetTextTexture(fontHandle, content, r, g, b, a, out var cached)) return;
 

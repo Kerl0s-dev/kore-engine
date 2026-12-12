@@ -31,6 +31,8 @@ public class Renderer
 
     readonly SpriteBatch batch;
     readonly MeshPass meshPass;
+    SkyboxPass? skybox;       // créée au premier usage : une skybox absente ne coûte rien
+    bool skyboxFailed;
     bool meshFailed;
     readonly TargetDepth screenDepth = new();
     SceneLighting lighting = SceneLighting.Default;
@@ -136,6 +138,33 @@ public class Renderer
         {
             Gpu.ClearSwapchain(c);
             screenDepth.Cleared = false;   // la profondeur sera effacée avec la prochaine passe 3D
+        }
+    }
+
+    /// <summary>
+    /// Dessine la skybox de la scène derrière le monde. Caméra en perspective uniquement, et seulement si les 6 faces sont renseignées.
+    /// À appeler après Clear et avant les renderers : le ciel ne touche pas à la profondeur.
+    /// </summary>
+    public void DrawSkybox(Camera camera, SceneEnvironment environment)
+    {
+        if (skyboxFailed || camera.Projection != CameraProjection.Perspective || !environment.HasSkybox) return;
+
+        FlushBatch();   // ce qui a été dessiné avant doit atterrir avant le ciel
+        if (!Gpu.InFrame) return;
+
+        IntPtr colorTarget = currentTarget != null ? currentTarget.Texture : Gpu.SwapchainTexture;
+        if (colorTarget == IntPtr.Zero) return;
+
+        try
+        {
+            skybox ??= new SkyboxPass(Gpu);
+            skybox.Draw(colorTarget, camera.ViewProjectionMatrix, environment);
+        }
+        catch (Exception ex)
+        {
+            // Mieux vaut un fond uni et une erreur lisible qu'un éditeur qui plante à chaque image
+            skyboxFailed = true;
+            Logger.Error($"[Skybox] Désactivée pour cette session : {ex.GetType().Name} : {ex.Message}");
         }
     }
 

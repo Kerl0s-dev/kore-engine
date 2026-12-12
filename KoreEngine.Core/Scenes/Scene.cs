@@ -14,6 +14,9 @@ public class Scene
 
     public CollisionSystem Collisions = new();
 
+    /// <summary>Réglages globaux de la scène (skybox...), sauvegardés avec elle.</summary>
+    public SceneEnvironment Environment = new();
+
     Camera? camera;
     public Camera Camera
     {
@@ -127,6 +130,11 @@ public class Scene
     public void RenderWorld(Renderer renderer)
     {
         renderer.SetLighting(SceneLighting.Collect(this));
+
+        // Le ciel passe en premier, derrière tout le reste (caméra en perspective uniquement)
+        if (Camera is { } camera)
+            renderer.DrawSkybox(camera, Environment);
+
         renderQueue.RenderWorld(this, renderer, Camera);
     }
 
@@ -222,6 +230,50 @@ public class Scene
     {
         foreach (var obj in RootObjects)
             DestroyRecursive(obj);
+    }
+}
+
+/// <summary>
+/// Réglages globaux d'une scène, sauvegardés avec elle : pour l'instant la skybox, un cubemap de 6 images
+/// dessiné derrière le monde par les caméras en perspective.
+/// </summary>
+public class SceneEnvironment
+{
+    public const int SkyboxFaceCount = 6;
+
+    /// <summary>Noms des faces, dans l'ordre attendu par le GPU : +X, -X, +Y, -Y, +Z, -Z.</summary>
+    public static readonly string[] SkyboxFaceNames =
+        { "Right (+X)", "Left (-X)", "Top (+Y)", "Bottom (-Y)", "Front (+Z)", "Back (-Z)" };
+
+    /// <summary>Chemins d'assets des 6 faces (.png / .bmp carrés, tous de même taille), dans l'ordre de SkyboxFaceNames.</summary>
+    public string[] SkyboxFaces = { "", "", "", "", "", "" };
+
+    /// <summary>Teinte multipliée à la skybox (blanc = couleurs d'origine).</summary>
+    public Color SkyboxTint = Color.White;
+
+    /// <summary>Rotation de la skybox autour de l'axe vertical, en degrés.</summary>
+    public float SkyboxRotation;
+
+    /// <summary>Vrai quand les 6 faces sont renseignées.</summary>
+    public bool HasSkybox
+    {
+        get
+        {
+            foreach (var face in SkyboxFaces)
+                if (string.IsNullOrEmpty(face)) return false;
+            return true;
+        }
+    }
+
+    /// <summary>Vrai quand au moins une face est renseignée (la skybox est alors écrite dans le fichier de scène).</summary>
+    public bool HasAnySkyboxFace
+    {
+        get
+        {
+            foreach (var face in SkyboxFaces)
+                if (!string.IsNullOrEmpty(face)) return true;
+            return false;
+        }
     }
 }
 

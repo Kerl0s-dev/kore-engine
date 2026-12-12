@@ -25,6 +25,13 @@ public partial class InspectorPanel
             return;
         }
 
+        if (EditorSelection.SceneSelected && SceneManager.Current is { } selectedScene)
+        {
+            DrawSceneSettings(selectedScene);
+            ImGui.End();
+            return;
+        }
+
         GameObject? obj = EditorSelection.Selected;
 
         if (obj == null)
@@ -120,6 +127,48 @@ public partial class InspectorPanel
         ImGui.End();
     }
 
+    /// <summary>Réglages globaux de la scène : skybox (cubemap de 6 images), teinte et rotation.</summary>
+    static void DrawSceneSettings(Scene scene)
+    {
+        var env = scene.Environment;
+
+        ImGui.TextDisabled("Scene");
+        ImGui.SameLine();
+        ImGui.TextUnformatted(SceneManager.CurrentSceneName ?? scene.Name);
+        ImGui.Separator();
+
+        if (!ImGui.CollapsingHeader("Skybox", ImGuiTreeNodeFlags.DefaultOpen))
+            return;
+
+        for (int i = 0; i < SceneEnvironment.SkyboxFaceCount; i++)
+        {
+            int face = i;
+            DrawFieldDescriptor(env, new AssetPathField
+            {
+                Label = SceneEnvironment.SkyboxFaceNames[face],
+                Extensions = TextureCache.SupportedExtensions,
+                Get = () => env.SkyboxFaces[face],
+                Set = path => env.SkyboxFaces[face] = path
+            });
+        }
+
+        DrawFieldDescriptor(env, new ColorField { Label = "Tint", Get = () => env.SkyboxTint, Set = color => env.SkyboxTint = color });
+        DrawFieldDescriptor(env, new FloatField { Label = "Rotation", Get = () => env.SkyboxRotation, Set = v => env.SkyboxRotation = v, Min = 0f, Max = 360f, Slider = true });
+
+        ImGui.Spacing();
+        if (!env.HasSkybox)
+            ImGui.TextDisabled("Assign all 6 faces to enable the skybox.");
+        else
+            ImGui.TextDisabled("Drawn by perspective cameras only.");
+        ImGui.TextDisabled("Faces: square .png / .bmp images, all the same size.");
+
+        ImGui.BeginDisabled(!env.HasAnySkyboxFace);
+        if (ImGui.Button("Clear skybox"))
+            for (int i = 0; i < SceneEnvironment.SkyboxFaceCount; i++)
+                env.SkyboxFaces[i] = "";
+        ImGui.EndDisabled();
+    }
+
     void DrawAddComponentPopup(GameObject obj)
     {
         ImGui.SetNextWindowSize(new System.Numerics.Vector2(280, 320), ImGuiCond.Always);
@@ -149,7 +198,7 @@ public partial class InspectorPanel
             string typeName = type.Name;
 
             // Application propre du filtre
-            if (filter.Length > 0 && !typeName.ToLowerInvariant().Contains(filter))
+            if (!MatchesSearch(typeName, filter))
                 continue;
 
             // Affichage direct basé sur le type réel

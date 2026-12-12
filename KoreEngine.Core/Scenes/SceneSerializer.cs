@@ -33,6 +33,7 @@ public static class SceneSerializer
 
         sb.AppendLine("# KoreEngine Scene File");
         sb.AppendLine($"Scene: {scene.Name}");
+        WriteEnvironment(sb, scene.Environment);
 
         foreach (var obj in scene.AllObjects)
         {
@@ -146,6 +147,7 @@ public static class SceneSerializer
             }
         }
 
+        ReadEnvironment(lines, scene.Environment);
         LoadObjectsInto(lines, scene);
         scene.FindCamera();
         scene.RefreshColliders();
@@ -159,6 +161,52 @@ public static class SceneSerializer
 
         if (root != null) targetScene.RegisterColliders(root);
         return root;
+    }
+
+    /// <summary>
+    /// Réglages d'environnement, écrits dans l'en-tête juste après "Scene:" (rien n'est écrit sans skybox).
+    /// Les anciennes scènes n'ont pas ces lignes, et les versions du moteur qui ne les connaissent pas les ignorent.
+    /// </summary>
+    static void WriteEnvironment(StringBuilder sb, SceneEnvironment env)
+    {
+        if (!env.HasAnySkyboxFace) return;
+
+        for (int i = 0; i < SceneEnvironment.SkyboxFaceCount; i++)
+            sb.AppendLine($"Skybox.Face{i}: {FormatValue(env.SkyboxFaces[i], typeof(string))}");
+
+        sb.AppendLine($"Skybox.Tint: {FormatValue(env.SkyboxTint, typeof(Color))}");
+        sb.AppendLine($"Skybox.Rotation: {FormatValue(env.SkyboxRotation, typeof(float))}");
+    }
+
+    static void ReadEnvironment(string[] lines, SceneEnvironment env)
+    {
+        foreach (var raw in lines)
+        {
+            string line = raw.Trim();
+            if (line.StartsWith("Object:")) break;   // l'en-tête s'arrête au premier objet
+            if (!line.StartsWith("Skybox.")) continue;
+
+            int colon = line.IndexOf(':');
+            if (colon < 0) continue;
+
+            string key = line[..colon].Trim();
+            string value = line[(colon + 1)..].Trim();
+
+            try
+            {
+                if (key.StartsWith("Skybox.Face") && int.TryParse(key["Skybox.Face".Length..], out int face)
+                    && face >= 0 && face < SceneEnvironment.SkyboxFaceCount)
+                    env.SkyboxFaces[face] = value.Trim('"');
+                else if (key == "Skybox.Tint" && ParseValue(value, typeof(Color)) is Color tint)
+                    env.SkyboxTint = tint;
+                else if (key == "Skybox.Rotation" && ParseValue(value, typeof(float)) is float rotation)
+                    env.SkyboxRotation = rotation;
+            }
+            catch (Exception ex)
+            {
+                Logger.Warning($"[Scène] Réglage d'environnement ignoré ({key}) : {ex.Message}");
+            }
+        }
     }
 
     static GameObject? LoadObjectsInto(string[] lines, Scene scene)

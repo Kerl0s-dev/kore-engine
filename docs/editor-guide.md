@@ -103,6 +103,27 @@ L'objet sélectionné qui a un `Collider` affiche sa **forme réelle** dans le S
 
 Supprimer un parent supprime aussi ses enfants.
 
+## Réglages de scène — skybox
+
+Cliquer sur le **nom de la scène**, en haut de la Hierarchy, affiche les réglages globaux de la scène dans l'Inspector. Ils sont sauvegardés dans le fichier de scène.
+
+La **skybox** est un cubemap de 6 images carrées (`.png` ou `.bmp`), toutes de la même taille. Une face est assignée à chaque emplacement, dans l'ordre :
+
+| Emplacement | Axe |
+| --- | --- |
+| Right | +X |
+| Left | -X |
+| Top | +Y |
+| Bottom | -Y |
+| Front | +Z |
+| Back | -Z |
+
+- **Tint** multiplie les couleurs du ciel ; **Rotation** le fait tourner autour de l'axe vertical (en degrés).
+- Le ciel est dessiné **derrière tout le reste**, par les caméras en **perspective** uniquement : la Game view, la Scene view en mode 3D et l'aperçu de la Timeline. Il n'apparaît pas avec une caméra orthographique (2D).
+- Il n'est actif que lorsque les **6 faces** sont renseignées. `Clear skybox` les vide d'un coup.
+- Les images sont rechargées quand un chemin change ; si tu modifies un fichier image sur place, réassigne la face (ou recharge la scène) pour le voir.
+- Les images sont copiées avec `Assets/` lors du build.
+
 ## Prefabs
 
 Un prefab capture un `GameObject` et toute sa hiérarchie d'enfants dans un fichier `.kprefab` (même format texte que les scènes) :

@@ -283,6 +283,7 @@ public sealed class GpuTexture : IDisposable
     // Cible couleur au format particulier (cartes d'ombre) et nombre de couches (tableau de textures)
     SDL.GPUTextureFormat? customFormat;
     int layers = 1;
+    bool isCube;   // cubemap : 6 faces, échantillonnée par direction (skybox)
 
     GpuTexture(GpuContext ctx, bool renderTarget, bool pixelArt, bool repeat)
     {
@@ -336,6 +337,13 @@ public sealed class GpuTexture : IDisposable
     /// <summary>Crée une texture depuis une SDL_Surface (non détruite ici : l'appelant en reste propriétaire).</summary>
     public static GpuTexture FromSurface(GpuContext ctx, IntPtr surface, bool pixelArt = false, bool repeat = false)
     {
+        byte[] pixels = SurfaceToRgba(surface, out int width, out int height);
+        return FromRgba(ctx, pixels, width, height, pixelArt, repeat);
+    }
+
+    /// <summary>Octets R,G,B,A d'une SDL_Surface (non détruite ici).</summary>
+    static byte[] SurfaceToRgba(IntPtr surface, out int width, out int height)
+    {
         // ABGR8888 = octets R,G,B,A en mémoire (little-endian), comme déjà utilisé par Renderer.LoadTexture.
         IntPtr rgba = SDL.ConvertSurface(surface, SDL.PixelFormat.ABGR8888);
         if (rgba == IntPtr.Zero)
@@ -350,12 +358,64 @@ public sealed class GpuTexture : IDisposable
             for (int y = 0; y < s.Height; y++)
                 System.Runtime.InteropServices.Marshal.Copy(s.Pixels + y * s.Pitch, pixels, y * s.Width * 4, s.Width * 4);
 
-            return FromRgba(ctx, pixels, s.Width, s.Height, pixelArt, repeat);
+            width = s.Width;
+            height = s.Height;
+            return pixels;
         }
         finally
         {
             SDL.DestroySurface(rgba);
         }
+    }
+
+    /// <summary>
+    /// Cubemap RGBA 8 bits depuis 6 images (.png / .bmp) carrées et de même taille, dans l'ordre +X, -X, +Y, -Y, +Z, -Z.
+    /// Sert à la skybox : on l'échantillonne avec une direction, pas avec des UV.
+    /// </summary>
+    public static GpuTexture CreateCubemap(GpuContext ctx, IReadOnlyList<string> facePaths)
+    {
+        if (facePaths.Count != 6)
+            throw new ArgumentException("Un cubemap a besoin de 6 faces.");
+
+        var faces = new byte[6][];
+        int size = 0;
+
+        for (int i = 0; i < 6; i++)
+        {
+            string path = facePaths[i];
+            IntPtr surface = Path.GetExtension(path).ToLowerInvariant() switch
+            {
+                ".png" => SDL.LoadPNG(path),
+                ".bmp" => SDL.LoadBMP(path),
+                _ => IntPtr.Zero
+            };
+
+            if (surface == IntPtr.Zero)
+                throw new Exception($"Impossible de charger la face '{path}' : {SDL.GetError()}");
+
+            try
+            {
+                faces[i] = SurfaceToRgba(surface, out int width, out int height);
+
+                if (width != height)
+                    throw new Exception($"La face '{path}' n'est pas carrée ({width}x{height}).");
+                if (i == 0) size = width;
+                else if (width != size)
+                    throw new Exception($"La face '{path}' fait {width}x{height} : les 6 faces doivent avoir la même taille ({size}x{size}).");
+            }
+            finally
+            {
+                SDL.DestroySurface(surface);
+            }
+        }
+
+        var tex = new GpuTexture(ctx, false, false, false) { isCube = true, layers = 6 };
+        tex.Allocate(size, size);
+
+        try { tex.UploadFaces(faces); }
+        catch { tex.Dispose(); throw; }
+
+        return tex;
     }
 
     // ---------------------------------------------------------------
@@ -432,7 +492,8 @@ public sealed class GpuTexture : IDisposable
 
         Handle = SDL.CreateGPUTexture(ctx.Device, new SDL.GPUTextureCreateInfo
         {
-            Type = layers > 1 ? SDL.GPUTextureType.TextureType2DArray : SDL.GPUTextureType.TextureType2D,
+            Type = isCube ? SDL.GPUTextureType.TextureTypeCube
+                 : layers > 1 ? SDL.GPUTextureType.TextureType2DArray : SDL.GPUTextureType.TextureType2D,
             // Les render targets utilisent le format de la swapchain : un seul format de pipeline pour tout le rendu 2D.
             Format = IsDepth ? SDL.GPUTextureFormat.D32Float
                    : customFormat ?? (IsRenderTarget ? ctx.SwapchainFormat : SDL.GPUTextureFormat.R8G8B8A8Unorm),
@@ -500,6 +561,52 @@ public sealed class GpuTexture : IDisposable
                 D = 1
             },
             cycle: false);
+        SDL.EndGPUCopyPass(copyPass);
+        SDL.SubmitGPUCommandBuffer(cmd);
+
+        SDL.ReleaseGPUTransferBuffer(device, transfer);
+    }
+
+    /// <summary>Envoie les 6 faces d'un cubemap en une seule copie (une couche par face).</summary>
+    unsafe void UploadFaces(byte[][] faces)
+    {
+        var device = ctx.Device;
+        uint faceBytes = (uint)faces[0].Length;
+
+        var transfer = SDL.CreateGPUTransferBuffer(device, new SDL.GPUTransferBufferCreateInfo
+        {
+            Usage = SDL.GPUTransferBufferUsage.Upload,
+            Size = faceBytes * 6
+        });
+
+        IntPtr mapped = SDL.MapGPUTransferBuffer(device, transfer, cycle: false);
+        for (int i = 0; i < 6; i++)
+            fixed (byte* p = faces[i])
+                Buffer.MemoryCopy(p, (byte*)mapped + i * faceBytes, faceBytes, faceBytes);
+        SDL.UnmapGPUTransferBuffer(device, transfer);
+
+        var cmd = SDL.AcquireGPUCommandBuffer(device);
+        var copyPass = SDL.BeginGPUCopyPass(cmd);
+        for (int i = 0; i < 6; i++)
+        {
+            SDL.UploadToGPUTexture(copyPass,
+                new SDL.GPUTextureTransferInfo
+                {
+                    TransferBuffer = transfer,
+                    Offset = (uint)(i * faceBytes),
+                    PixelsPerRow = (uint)Width,
+                    RowsPerLayer = (uint)Height
+                },
+                new SDL.GPUTextureRegion
+                {
+                    Texture = Handle,
+                    Layer = (uint)i,
+                    W = (uint)Width,
+                    H = (uint)Height,
+                    D = 1
+                },
+                cycle: false);
+        }
         SDL.EndGPUCopyPass(copyPass);
         SDL.SubmitGPUCommandBuffer(cmd);
 

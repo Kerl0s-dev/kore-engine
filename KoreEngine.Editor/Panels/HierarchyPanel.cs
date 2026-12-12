@@ -24,7 +24,12 @@ public class HierarchyPanel
 
         // --- En-tête : nom de la scène actuelle ---
         string sceneName = SceneManager.CurrentSceneName ?? scene.Name;
-        ImGui.TextDisabled(sceneName);
+        // Cliquable : sélectionne la scène, dont l'Inspector affiche les réglages globaux (skybox...)
+        ImGui.PushStyleColor(ImGuiCol.Text, ImGui.GetStyle().Colors[(int)ImGuiCol.TextDisabled]);
+        if (ImGui.Selectable($"{sceneName}##sceneSettings", EditorSelection.SceneSelected))
+            EditorSelection.SceneSelected = true;
+        ImGui.PopStyleColor();
+        if (ImGui.IsItemHovered()) ImGui.SetTooltip("Scene settings (skybox)");
         ImGui.Separator();
 
         // --- Arbre des objets ---

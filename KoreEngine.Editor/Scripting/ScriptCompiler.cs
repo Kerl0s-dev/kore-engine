@@ -440,7 +440,7 @@ public class ScriptWatcher : IDisposable
 }
 
 /// <summary>
-/// Rechargement à chaud des shaders : surveille les fichiers .shader et .kmat de Assets/ et Packages/,
+/// Rechargement à chaud des shaders : surveille les fichiers .shader de Assets/ et Packages/,
 /// et les recompile dès qu'ils sont enregistrés (même modèle que ScriptWatcher).
 /// </summary>
 public class ShaderWatcher : IDisposable
@@ -470,7 +470,6 @@ public class ShaderWatcher : IDisposable
                 EnableRaisingEvents = true
             };
             watcher.Filters.Add("*.shader");
-            watcher.Filters.Add("*.kmat");
 
             watcher.Changed += OnChanged;
             watcher.Created += OnChanged;
@@ -504,10 +503,7 @@ public class ShaderWatcher : IDisposable
         {
             try
             {
-                if (path.EndsWith(".kmat", StringComparison.OrdinalIgnoreCase))
-                    materialChanged = true;
-                else
-                    ShaderCache.Reload(path);
+                ShaderCache.Reload(path);
             }
             catch (IOException)
             {

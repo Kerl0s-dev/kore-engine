@@ -22,23 +22,34 @@ public static class EditorSelection
         // SceneManager ne connaît pas EditorSelection (Runtime ne doit
         // rien savoir de l'Editor) — c'est l'Editor qui s'abonne pour
         // vider la sélection à chaque changement de scène.
-        SceneManager.OnSceneChanging += () => Selected = null;
+        SceneManager.OnSceneChanging += () => { Selected = null; SceneSelected = false; };
     }
 
     static GameObject? selected;
     static string? selectedAssetPath;
+    static bool sceneSelected;
 
     public static GameObject? Selected
     {
         get => selected;
-        set { selected = value; if (value != null) selectedAssetPath = null; }
+        set { selected = value; if (value != null) { selectedAssetPath = null; sceneSelected = false; } }
+    }
+
+    /// <summary>
+    /// Vrai quand la scène elle-même (ligne en tête de la Hierarchy) est sélectionnée :
+    /// l'Inspector affiche alors ses réglages globaux (skybox...).
+    /// </summary>
+    public static bool SceneSelected
+    {
+        get => sceneSelected;
+        set { sceneSelected = value; if (value) { selected = null; selectedAssetPath = null; } }
     }
 
     /// <summary>Chemin complet de l'asset sélectionné dans le Project Panel (null = aucun).</summary>
     public static string? SelectedAssetPath
     {
         get => selectedAssetPath;
-        set { selectedAssetPath = value; if (value != null) selected = null; }
+        set { selectedAssetPath = value; if (value != null) { selected = null; sceneSelected = false; } }
     }
 
     // Objet en cours de drag depuis la hiérarchie — lu par InspectorPanel

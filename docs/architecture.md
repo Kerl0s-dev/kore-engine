@@ -58,9 +58,9 @@ KoreEngine.Runtime/
 ├── Diagnostics/    # Logger.cs : Logger, FileLogger (player.log), Gizmo
 ├── Mathematics/    # Math.cs : Vector2/3, Color, Rectangle, Math, Math3D
 ├── Physics/        # Physics.cs (Physics, Collider, PhysicsBody, ContactSolver...), CollisionSystem.cs (+ WorldShape), ShapeCollision.cs (+ ShapeRaycast)
-├── Rendering/      # Renderer.cs (+ RenderQueue, Layers), Gpu.cs (contexte, compilateur de shaders, textures), Mesh, MeshPass, ShadowPass (+ ShadowMath), SpriteBatch, PostProcessor
+├── Rendering/      # Renderer.cs (+ RenderQueue, Layers), Gpu.cs (contexte, compilateur de shaders, textures, cubemap), Mesh, MeshPass, ShadowPass (+ ShadowMath), Skybox (SkyboxPass), SpriteBatch, PostProcessor
 │   └── Shaders/    # Material.cs (+ MaterialParamSet, ShaderParams), Shader.cs (+ ShaderCache, ShaderTemplate)
-└── Scenes/         # Scene.cs (Scene + SceneManager), SceneSerializer.cs
+└── Scenes/         # Scene.cs (Scene + SceneManager + SceneEnvironment), SceneSerializer.cs
 
 KoreEngine.Editor/
 ├── Build/  Scripting/   # BuildService (+ EnginePaths) ; ScriptCompiler (+ ScriptWatcher, ShaderWatcher)
