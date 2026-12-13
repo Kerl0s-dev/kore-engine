@@ -109,7 +109,8 @@ public class UIEditorPanel
 
     public void Draw() // Pass the scene into Draw so we can resolve canvas here if needed
     {
-        if (!ImGui.Begin("UI Editor")) { ImGui.End(); return; }
+        if (!EditorPanels.IsOpen("UI Editor")) return;
+        if (!EditorPanels.Begin("UI Editor")) { ImGui.End(); return; }
 
         ImGui.Checkbox("Snap", ref SnapEnabled);
         ImGui.SameLine();

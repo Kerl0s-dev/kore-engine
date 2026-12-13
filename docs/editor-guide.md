@@ -21,6 +21,15 @@ Chaque projet généré **est son propre éditeur** : le bouton Play/Pause/Stop 
 
 Les panneaux sont dockables ; un nouveau panneau apparaît d'abord flottant (la disposition est mémorisée dans `imgui.ini`).
 
+### Fermer et rouvrir les panels
+
+Chaque panel se ferme avec le **×** de son onglet. Le menu **Window** de la barre du haut liste tous les panels (Hierarchy, Inspector, Project, Console, Scene, Game, UI Editor, Timeline, Animation Preview) : une coche indique ceux qui sont ouverts, un clic les ouvre ou les ferme, et `Show All Panels` les rouvre tous.
+
+- Un panel rouvert retrouve sa place dans la disposition (docking).
+- Les panels fermés le restent à la prochaine ouverture du projet (état noté dans `Library/panels.txt`).
+- Les vues **Scene**, **Game** et **UI Editor** ne sont plus dessinées tant que leur panel est fermé.
+- Fermer le Game view n'arrête pas le jeu en mode Play : seul son affichage est suspendu.
+
 ## Toolbar
 
 Barre horizontale sous la menu bar : bouton **World/Local** à gauche (espace des gizmos), icônes Play / Pause / Step au centre, bouton **Build** à droite. Pendant une recompilation de scripts, l'état s'affiche en jaune à côté du bouton World/Local.

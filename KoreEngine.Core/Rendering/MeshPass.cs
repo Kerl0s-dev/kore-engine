@@ -29,27 +29,19 @@ public sealed class TargetDepth
 /// <summary>Lumière directionnelle envoyée au shader : direction VERS la lumière, couleur * intensité, ambiante, ombres.</summary>
 public struct LightData
 {
-    public Vector3 ToLight;
-    public Vector3 Color;
-    public Vector3 Ambient;
+    public Vector3 ToLight; // direction vers la lumière (normalisée)
+    public Vector3 Color; // couleur * intensité de la lumière (0..1)
+    public Vector3 Ambient; // couleur * intensité de l'ambiante (0..1)
     public bool CastShadows;
     public float ShadowStrength;
     public float ShadowDistance;
-
-    /// <summary>Scène éclairée seulement par des lumières locales : pas de soleil, ambiante faible.</summary>
-    public static LightData NoSun => new()
-    {
-        ToLight = new Vector3(0f, 1f, 0f),
-        Color = new Vector3(0f, 0f, 0f),
-        Ambient = new Vector3(0.1f, 0.1f, 0.12f)
-    };
 
     /// <summary>Soleil par défaut d'une scène sans aucune lumière : sans ombre.</summary>
     public static LightData Default => new()
     {
         ToLight = new Vector3(-0.35f, 0.8f, -0.5f).Normalize(),
-        Color = new Vector3(1f, 1f, 1f),
-        Ambient = new Vector3(0.25f, 0.25f, 0.28f)
+        Color = new Vector3(0f, 0f, 0f),
+        Ambient = new Vector3(SceneManager.Current?.Environment.Ambient.R / 255f ?? 0f, SceneManager.Current?.Environment.Ambient.G / 255f ?? 0f, SceneManager.Current?.Environment.Ambient.B / 255f ?? 0f) * (SceneManager.Current?.Environment.AmbientIntensity ?? 0f)
     };
 }
 

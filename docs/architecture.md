@@ -132,6 +132,11 @@ Ordre par frame :
 
 Blocs à accolades (`Object: obj_N { … Component: Type { … } }`), nombres en `InvariantCulture`.
 
+L'en-tête, avant le premier `Object:`, contient `Scene: Nom` puis des lignes de réglages facultatives (les anciennes scènes n'en ont pas, et un moteur qui ne les connaît pas les ignore) :
+
+- `Skybox.Face0…5`, `Skybox.Tint`, `Skybox.Rotation` : la skybox de la scène (`SceneEnvironment`).
+- `EditorView.Mode` (`3D` / `2D`), `EditorView.Pivot`, `Yaw`, `Pitch`, `Distance`, `Position`, `Zoom` : la caméra de la Scene view (`SceneEditorView`), écrite par l'éditeur à chaque sauvegarde via `SceneManager.OnSceneSaving` et remise en place à l'ouverture d'une autre scène (`EditorSceneView`). Le jeu l'ignore ; recharger la même scène (Stop du Play, hot-reload) ne déplace pas la caméra.
+
 - **Champs sérialisés automatiquement** : champs publics d'instance non `readonly` de type `int`, `float`, `double`, `bool`, `string`, `byte`, `long`, `Vector2`, `Rectangle`, `Color`, ou enum — sauf `[NonSerialized]`. Les chaînes contenant un espace sont entre guillemets.
 - **Références** : champs de type `GameObject` ou `Component` écrits `@obj_2` / `@obj_2:Camera` et résolus après création de tous les objets. Une référence vers un objet hors de la scène (ou du sous-arbre cloné) est omise.
 - **Convention `XxxPath` → `Xxx`** : une chaîne `TexturePath` charge automatiquement le champ `IntPtr Texture` via `TextureCache` au chargement.

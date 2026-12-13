@@ -17,6 +17,12 @@ public class Scene
     /// <summary>Réglages globaux de la scène (skybox...), sauvegardés avec elle.</summary>
     public SceneEnvironment Environment = new();
 
+    /// <summary>
+    /// Vue de l'éditeur sauvegardée avec la scène (caméra de la Scene view). Null tant qu'aucune n'a été enregistrée.
+    /// Remplie par l'éditeur à chaque sauvegarde ; le jeu l'ignore.
+    /// </summary>
+    public SceneEditorView? EditorView;
+
     Camera? camera;
     public Camera Camera
     {
@@ -233,12 +239,29 @@ public class Scene
     }
 }
 
+/// <summary>Vue de l'éditeur (caméra de la Scene view), sauvegardée avec la scène. Le jeu l'ignore.</summary>
+public class SceneEditorView
+{
+    public bool Is3D = true;
+
+    // 3D : la caméra est placée à Distance derrière Pivot, orientée par Yaw / Pitch (degrés)
+    public Vector3 Pivot;
+    public float Yaw;
+    public float Pitch;
+    public float Distance = 8f;
+
+    // 2D : position de la vue et zoom
+    public Vector2 Position;
+    public float Zoom = 1f;
+}
+
 /// <summary>
 /// Réglages globaux d'une scène, sauvegardés avec elle : pour l'instant la skybox, un cubemap de 6 images
 /// dessiné derrière le monde par les caméras en perspective.
 /// </summary>
 public class SceneEnvironment
 {
+    #region Skybox
     public const int SkyboxFaceCount = 6;
 
     /// <summary>Noms des faces, dans l'ordre attendu par le GPU : +X, -X, +Y, -Y, +Z, -Z.</summary>
@@ -275,6 +298,12 @@ public class SceneEnvironment
             return false;
         }
     }
+    #endregion
+
+    #region Lighting
+    public Color Ambient = new(40, 40, 67);
+    public float AmbientIntensity = 1f;
+    #endregion
 }
 
 public static class SceneManager
@@ -298,6 +327,12 @@ public static class SceneManager
     /// SceneManager ait besoin de connaître l'existence d'EditorSelection.
     /// </summary>
     public static event Action? OnSceneChanging;
+
+    /// <summary>
+    /// Déclenché juste avant l'écriture de la scène courante sur disque. Permet à l'Editor d'y déposer
+    /// des données qui ne vivent pas dans la scène (ex : la caméra de la Scene view).
+    /// </summary>
+    public static event Action<Scene>? OnSceneSaving;
 
     /// <summary>
     /// Racine du dossier Assets. Par défaut, à côté de l'exécutable — c'est
@@ -368,6 +403,7 @@ public static class SceneManager
             ?? Path.Combine(AssetsDirectory, $"{currentSceneName ?? current.Name}.kscene");
 
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        OnSceneSaving?.Invoke(current);
         SceneSerializer.SaveScene(current, path);
         currentScenePath = path;
     }

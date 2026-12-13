@@ -34,6 +34,7 @@ public static class SceneSerializer
         sb.AppendLine("# KoreEngine Scene File");
         sb.AppendLine($"Scene: {scene.Name}");
         WriteEnvironment(sb, scene.Environment);
+        WriteEditorView(sb, scene.EditorView);
 
         foreach (var obj in scene.AllObjects)
         {
@@ -148,6 +149,7 @@ public static class SceneSerializer
         }
 
         ReadEnvironment(lines, scene.Environment);
+        scene.EditorView = ReadEditorView(lines);
         LoadObjectsInto(lines, scene);
         scene.FindCamera();
         scene.RefreshColliders();
@@ -176,6 +178,65 @@ public static class SceneSerializer
 
         sb.AppendLine($"Skybox.Tint: {FormatValue(env.SkyboxTint, typeof(Color))}");
         sb.AppendLine($"Skybox.Rotation: {FormatValue(env.SkyboxRotation, typeof(float))}");
+    }
+
+    /// <summary>Caméra de la Scene view, écrite dans l'en-tête (lignes EditorView.*). Ignorée par le jeu.</summary>
+    static void WriteEditorView(StringBuilder sb, SceneEditorView? view)
+    {
+        if (view == null) return;
+
+        sb.AppendLine($"EditorView.Mode: {(view.Is3D ? "3D" : "2D")}");
+
+        // Seuls les champs du mode actif sont écrits : les autres n'ont pas de sens (et changeraient sans raison)
+        if (view.Is3D)
+        {
+            sb.AppendLine($"EditorView.Pivot: {FormatValue(view.Pivot, typeof(Vector3))}");
+            sb.AppendLine($"EditorView.Yaw: {FormatValue(view.Yaw, typeof(float))}");
+            sb.AppendLine($"EditorView.Pitch: {FormatValue(view.Pitch, typeof(float))}");
+            sb.AppendLine($"EditorView.Distance: {FormatValue(view.Distance, typeof(float))}");
+        }
+        else
+        {
+            sb.AppendLine($"EditorView.Position: {FormatValue(view.Position, typeof(Vector2))}");
+            sb.AppendLine($"EditorView.Zoom: {FormatValue(view.Zoom, typeof(float))}");
+        }
+    }
+
+    /// <summary>Null si la scène n'a pas de vue enregistrée (anciennes scènes) ou si elle est illisible.</summary>
+    static SceneEditorView? ReadEditorView(string[] lines)
+    {
+        SceneEditorView? view = null;
+
+        foreach (var raw in lines)
+        {
+            string line = raw.Trim();
+            if (line.StartsWith("Object:")) break;   // l'en-tête s'arrête au premier objet
+            if (!line.StartsWith("EditorView.")) continue;
+
+            int colon = line.IndexOf(':');
+            if (colon < 0) continue;
+
+            string key = line[..colon].Trim();
+            string value = line[(colon + 1)..].Trim();
+            view ??= new SceneEditorView();
+
+            try
+            {
+                if (key == "EditorView.Mode") view.Is3D = value != "2D";
+                else if (key == "EditorView.Pivot" && ParseValue(value, typeof(Vector3)) is Vector3 pivot) view.Pivot = pivot;
+                else if (key == "EditorView.Yaw" && ParseValue(value, typeof(float)) is float yaw) view.Yaw = yaw;
+                else if (key == "EditorView.Pitch" && ParseValue(value, typeof(float)) is float pitch) view.Pitch = pitch;
+                else if (key == "EditorView.Distance" && ParseValue(value, typeof(float)) is float distance) view.Distance = distance;
+                else if (key == "EditorView.Position" && ParseValue(value, typeof(Vector2)) is Vector2 position) view.Position = position;
+                else if (key == "EditorView.Zoom" && ParseValue(value, typeof(float)) is float zoom) view.Zoom = zoom;
+            }
+            catch (Exception ex)
+            {
+                Logger.Warning($"[Scène] Vue de l'éditeur ignorée ({key}) : {ex.Message}");
+            }
+        }
+
+        return view;
     }
 
     static void ReadEnvironment(string[] lines, SceneEnvironment env)

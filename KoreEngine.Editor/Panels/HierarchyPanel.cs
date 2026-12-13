@@ -11,7 +11,8 @@ public class HierarchyPanel
 
     public void Draw()
     {
-        ImGui.Begin("Hierarchy");
+        if (!EditorPanels.IsOpen("Hierarchy")) return;
+        EditorPanels.Begin("Hierarchy");
 
         Scene? scene = SceneManager.Current;
 

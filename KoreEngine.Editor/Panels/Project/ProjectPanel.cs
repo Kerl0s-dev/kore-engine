@@ -1,8 +1,8 @@
-﻿using ImGuiNET;
-using SDL3;
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Numerics;
 using System.Text.RegularExpressions;
+using ImGuiNET;
+using SDL3;
 
 namespace KoreEngine;
 
@@ -122,7 +122,7 @@ public partial class ProjectPanel
 
     public void Draw()
     {
-        // Rescan périodique léger (horloge réelle : le DeltaTime d'ImGui est figé à 0.0001 s, voir ImGuiBackend.NewFrame)
+        // Rescan périodique léger (horloge réelle, indépendante de la cadence d'affichage)
         long now = Environment.TickCount64;
         if (now - lastRescanMs > RescanIntervalMs) { RefreshCurrentDir(); lastRescanMs = now; }
 
@@ -170,7 +170,8 @@ public partial class ProjectPanel
             RefreshCurrentDir();
         }
 
-        ImGui.Begin("Project");
+        if (!EditorPanels.IsOpen("Project")) return;
+        EditorPanels.Begin("Project");
 
         // Barre du haut : chemin courant + bouton refresh
         string rel = GetRelativePath(selectedDir);

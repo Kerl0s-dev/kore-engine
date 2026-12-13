@@ -16,7 +16,8 @@ public partial class InspectorPanel
 
     public void Draw()
     {
-        ImGui.Begin("Inspector");
+        if (!EditorPanels.IsOpen("Inspector")) return;
+        EditorPanels.Begin("Inspector");
 
         if (EditorSelection.SelectedAssetPath is { } assetPath)
         {

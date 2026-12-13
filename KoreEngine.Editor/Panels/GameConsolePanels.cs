@@ -83,7 +83,8 @@ public class GamePanel
         // Par défaut, aucun survol : couvre le cas où le panneau est replié/caché.
         SceneManager.ViewportMouseInBounds = false;
 
-        if (!ImGui.Begin("Game")) { ImGui.End(); return; }
+        if (!EditorPanels.IsOpen("Game")) return;
+        if (!EditorPanels.Begin("Game")) { ImGui.End(); return; }
 
         ImGui.SetNextItemWidth(180f);
         ImGui.Combo("##resolution", ref presetIndex, PresetNames, PresetNames.Length);
@@ -148,7 +149,8 @@ public class ConsolePanel
 
     public void Draw()
     {
-        ImGui.Begin("Console");
+        if (!EditorPanels.IsOpen("Console")) return;
+        EditorPanels.Begin("Console");
 
         // --- Barre d'outils ---
         if (ImGui.Button("Clear")) Logger.Clear();

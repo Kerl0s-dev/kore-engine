@@ -151,7 +151,8 @@ public partial class ScenePanel
     /// </summary>
     public void Draw(bool editorMode)
     {
-        ImGui.Begin("Scene");
+        if (!EditorPanels.IsOpen("Scene")) return;
+        EditorPanels.Begin("Scene");
 
         System.Numerics.Vector2 avail = ImGui.GetContentRegionAvail();
         int availW = (int)avail.X;

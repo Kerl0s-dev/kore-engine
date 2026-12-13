@@ -191,7 +191,9 @@ public class ImGuiBackend
 
         var io = ImGui.GetIO();
         io.DisplaySize = new System.Numerics.Vector2(windowWidth, windowHeight);
-        io.DeltaTime = Math.Max(0.0001f, 1 / 30); // Limite le framerate ImGUI à 30 FPS
+        // Temps réel écoulé depuis la frame précédente (Time.deltaTime est calculé juste avant, dans la boucle principale).
+        // Borné à 0.1 s : après un blocage (chargement, déplacement de la fenêtre), ImGui ne doit pas recevoir un énorme pas de temps.
+        io.DeltaTime = Math.Clamp(Time.deltaTime, 0.0001f, 0.1f);
 
         ImGui.NewFrame();
     }

@@ -110,6 +110,7 @@ public partial class EditorWindow
         #endregion
 
         SceneManager.OnSceneChanging += () => EditorSelection.Selected = null;
+        SceneManager.OnSceneSaving += scene => { if (scenePanel != null) EditorSceneView.Capture(scene, scenePanel.EditorCamera); };
 
         SceneManager.AssetsDirectory = Path.Combine(ProjectPanel.FindProjectRoot(), "Assets");
 
@@ -186,6 +187,7 @@ public partial class EditorWindow
 
             // 5. Applique la scène en attente — toujours, même en mode édition.
             SceneManager.ApplyPendingScene();
+            if (scenePanel != null) EditorSceneView.Update(scenePanel.EditorCamera);
             scriptWatcher?.FinalizeUnloadIfPending();
 
             // Logique de jeu — uniquement si Playing, et pas en pause (sauf step demandé).
@@ -204,17 +206,27 @@ public partial class EditorWindow
 
             // 6. Rendu.
             Renderer.BeginFrame(); // acquiert le command buffer et la swapchain de la frame
+            // Les vues ne sont dessinées que si leur panel est ouvert : un panel fermé ne coûte rien au GPU.
             // Scene view : toujours EditorCamera
-            scenePanel?.ApplyPendingResize(scenePanel.EditorCamera);
-            scenePanel?.RenderScene(SceneManager.Current, scenePanel.EditorCamera, editorMode: true);
+            if (EditorPanels.IsOpen("Scene"))
+            {
+                scenePanel?.ApplyPendingResize(scenePanel.EditorCamera);
+                scenePanel?.RenderScene(SceneManager.Current, scenePanel.EditorCamera, editorMode: true);
+            }
 
             // UI Editor view : toujours la caméra de l'UI Editor
-            uiEditorPanel?.ApplyPendingResize(uiEditorPanel.View);
-            uiEditorPanel?.RenderScene(SceneManager.Current);
+            if (EditorPanels.IsOpen("UI Editor"))
+            {
+                uiEditorPanel?.ApplyPendingResize(uiEditorPanel.View);
+                uiEditorPanel?.RenderScene(SceneManager.Current);
+            }
 
             // Game view : toujours la caméra de la scène
-            gamePanel?.ApplyPendingResize();
-            gamePanel?.RenderScene(SceneManager.Current);
+            if (EditorPanels.IsOpen("Game"))
+            {
+                gamePanel?.ApplyPendingResize();
+                gamePanel?.RenderScene(SceneManager.Current);
+            }
 
             // Écran réel : clear + panneaux ImGui.
             Renderer.Clear(new Color(115, 115, 115));
@@ -372,6 +384,22 @@ public partial class EditorWindow
             ImGuiWindowFlags.MenuBar);
 
         ImGui.BeginMenuBar();
+        if (ImGui.BeginMenu("Window"))
+        {
+            foreach (var title in EditorPanels.All)
+            {
+                bool open = EditorPanels.IsOpen(title);
+                if (ImGui.MenuItem(title, null, ref open))
+                    EditorPanels.SetOpen(title, open);
+            }
+
+            ImGui.Separator();
+            if (ImGui.MenuItem("Show All Panels"))
+                EditorPanels.ShowAll();
+
+            ImGui.EndMenu();
+        }
+
         if (ImGui.BeginMenu("Help"))
         {
             if (ImGui.MenuItem("Keyboard Shortcuts"))
@@ -402,7 +430,7 @@ public partial class EditorWindow
         const float spacing = 4f;
 
         bool isInWorldSpace = EditorSelection.ActiveGizmoSpace == GizmoSpace.World;
-
+        
         if (Widgets.IconTextButton(isInWorldSpace ? "world" : "local", 20))
             EditorSelection.ActiveGizmoSpace = isInWorldSpace ? GizmoSpace.Local : GizmoSpace.World;
 

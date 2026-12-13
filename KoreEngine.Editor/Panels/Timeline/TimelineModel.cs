@@ -428,7 +428,8 @@ public sealed class AnimationPreview
 
     public void Draw()
     {
-        if (!ImGui.Begin("Animation Preview")) { ImGui.End(); return; }
+        if (!EditorPanels.IsOpen("Animation Preview")) return;
+        if (!EditorPanels.Begin("Animation Preview")) { ImGui.End(); return; }
 
         FollowSelection();
 
@@ -480,8 +481,10 @@ public sealed class AnimationPreview
     const float ZoomMin = 0.001f;
     const float ZoomMax = 20f;
 
-    const float ZoomSmoothing = 0.25f;
-    const float PanSmoothing = 0.25f;
+    // Vitesse de lissage, en 1/seconde (plus grand = plus réactif). Indépendant de la cadence d'affichage :
+    // 1.5 reproduit l'ancien réglage sur un écran 60 Hz (environ 2,5 % du chemin restant par image).
+    const float ZoomSmoothing = 1.5f;
+    const float PanSmoothing = 1.5f;
     static float Damp(float smoothing, float dt) => 1f - MathF.Exp(-smoothing * dt);
 
     /// <summary>Recentre la caméra éditeur sur un point du monde (touche F, « Frame Selected »...).</summary>
@@ -528,7 +531,7 @@ public sealed class AnimationPreview
         if (MathF.Abs(diff) > cameraTargetZoom * 0.0005f)
         {
             Vector2 worldBefore = camera.ScreenToWorld(zoomAnchor);
-            camera.Zoom += diff * Damp(ZoomSmoothing * 1000, dt);
+            camera.Zoom += diff * Damp(ZoomSmoothing, dt);
             Vector2 worldAfter = camera.ScreenToWorld(zoomAnchor);
 
             Vector2 correction = worldBefore - worldAfter;
@@ -537,7 +540,7 @@ public sealed class AnimationPreview
         }
         else camera.Zoom = cameraTargetZoom;
 
-        camera.Position = Vector2.Lerp(camera.Position, cameraTargetPosition, Damp(PanSmoothing * 1000, dt));
+        camera.Position = Vector2.Lerp(camera.Position, cameraTargetPosition, Damp(PanSmoothing, dt));
     }
 
     public void Destroy() => renderTexture.Destroy();

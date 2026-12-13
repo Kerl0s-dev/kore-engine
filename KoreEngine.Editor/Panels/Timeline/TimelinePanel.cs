@@ -174,7 +174,8 @@ public sealed partial class TimelinePanel
 
     public void Draw()
     {
-        if (!ImGui.Begin("Timeline")) { ImGui.End(); return; }
+        if (!EditorPanels.IsOpen("Timeline")) return;
+        if (!EditorPanels.Begin("Timeline")) { ImGui.End(); return; }
 
         var clip = ClipEditSession.Clip;
         UpdateState(clip);

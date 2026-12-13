@@ -67,6 +67,117 @@ public static class EditorSelection
 }
 
 /// <summary>
+/// Lien entre la caméra de la Scene view et les scènes : la vue est écrite dans la scène à chaque sauvegarde
+/// (SceneManager.OnSceneSaving) et remise en place quand on ouvre une autre scène.
+/// Recharger la MÊME scène (Stop du Play, hot-reload des scripts) ne touche pas à la caméra.
+/// </summary>
+public static class EditorSceneView
+{
+    static string? restoredPath;
+
+    /// <summary>À appeler à chaque image, juste après SceneManager.ApplyPendingScene().</summary>
+    public static void Update(EditorCamera camera)
+    {
+        var scene = SceneManager.Current;
+        string? path = SceneManager.CurrentScenePath;
+        if (scene == null || path == null) return;   // entre deux scènes
+
+        if (string.Equals(path, restoredPath, StringComparison.OrdinalIgnoreCase)) return;
+        restoredPath = path;
+
+        // Scène sans vue enregistrée : la caméra reste où elle est
+        if (scene.EditorView is { } view)
+            camera.ApplyView(view);
+    }
+
+    public static void Capture(Scene scene, EditorCamera camera) => scene.EditorView = camera.CaptureView();
+}
+
+/// <summary>
+/// Panels de l'éditeur que l'on peut fermer (bouton × de l'onglet) puis rouvrir (menu Window).
+/// Les panels fermés sont notés dans Library/panels.txt : ils le restent à la prochaine ouverture du projet.
+/// </summary>
+public static class EditorPanels
+{
+    /// <summary>Titres des panels, dans l'ordre du menu Window.</summary>
+    public static readonly string[] All =
+        { "Hierarchy", "Inspector", "Project", "Console", "Scene", "Game", "UI Editor", "Timeline", "Animation Preview" };
+
+    static readonly HashSet<string> closed = new();
+    static bool loaded;
+
+    static string FilePath => Path.Combine(ProjectContext.LibraryDirectory, "panels.txt");
+
+    public static bool IsOpen(string title)
+    {
+        EnsureLoaded();
+        return !closed.Contains(title);
+    }
+
+    public static void SetOpen(string title, bool open)
+    {
+        EnsureLoaded();
+        if (open ? closed.Remove(title) : closed.Add(title))
+            Save();
+    }
+
+    public static void ShowAll()
+    {
+        EnsureLoaded();
+        if (closed.Count == 0) return;
+
+        closed.Clear();
+        Save();
+    }
+
+    /// <summary>
+    /// Ouvre la fenêtre d'un panel avec son bouton de fermeture (×). À appeler seulement si IsOpen(title) est vrai.
+    /// Retourne ce que retourne ImGui.Begin (false = onglet caché) ; ImGui.End() reste à appeler dans tous les cas.
+    /// </summary>
+    public static bool Begin(string title)
+    {
+        bool open = true;
+        bool visible = ImGui.Begin(title, ref open);
+        if (!open) SetOpen(title, false);
+        return visible;
+    }
+
+    static void EnsureLoaded()
+    {
+        if (loaded || !ProjectContext.IsOpen) return;
+        loaded = true;
+
+        try
+        {
+            if (!File.Exists(FilePath)) return;
+
+            foreach (var line in File.ReadAllLines(FilePath))
+                if (line.Trim() is { Length: > 0 } title)
+                    closed.Add(title);
+        }
+        catch (Exception ex)
+        {
+            Logger.Warning($"[Éditeur] Lecture des panels fermés impossible : {ex.Message}");
+        }
+    }
+
+    static void Save()
+    {
+        if (!ProjectContext.IsOpen) return;
+
+        try
+        {
+            Directory.CreateDirectory(ProjectContext.LibraryDirectory);
+            File.WriteAllLines(FilePath, closed);
+        }
+        catch (Exception ex)
+        {
+            Logger.Warning($"[Éditeur] Sauvegarde des panels fermés impossible : {ex.Message}");
+        }
+    }
+}
+
+/// <summary>
 /// Projet ouvert dans l'éditeur. L'éditeur est un exécutable unique pour tous les projets :
 /// le Hub le lance avec "--project &lt;dossier&gt;", et tout ce qui dépendait jusqu'ici du dossier
 /// courant (racine du projet, imgui.ini, scripts compilés) part de cette racine.
@@ -387,6 +498,38 @@ public class EditorCamera : Camera
             Position3 = new Vector3(Pivot.X, Pivot.Y, 0f);
             if (ViewHeight > 0 && halfHeight > 0f)
                 Zoom = Math.Clamp(ViewHeight / (2f * halfHeight * Renderer.PixelsPerUnit), 0.05f, 20f);
+        }
+    }
+
+    /// <summary>État de la vue (mode 2D/3D, cadrage), à sauvegarder avec la scène.</summary>
+    public SceneEditorView CaptureView() => new()
+    {
+        Is3D = Is3D,
+        Pivot = Pivot,
+        Yaw = Yaw,
+        Pitch = Pitch,
+        Distance = Distance,
+        Position = Position,
+        Zoom = Zoom
+    };
+
+    /// <summary>Remet la caméra dans l'état d'une vue sauvegardée (valeurs hors limites ramenées dans la plage utile).</summary>
+    public void ApplyView(SceneEditorView view)
+    {
+        SetMode3D(view.Is3D);
+
+        if (Is3D)
+        {
+            Pivot = view.Pivot;
+            Yaw = view.Yaw;
+            Pitch = view.Pitch;
+            Distance = view.Distance;
+            ApplyOrbit();
+        }
+        else
+        {
+            Position = view.Position;
+            Zoom = Math.Clamp(view.Zoom, 0.05f, 20f);
         }
     }
 
