@@ -46,8 +46,6 @@ public sealed class GpuContext : IDisposable
 
         SwapchainFormat = SDL.GetGPUSwapchainTextureFormat(Device, Window);
         Current = this;
-
-        Logger.Log($"[GPU] Driver : {SDL.GetGPUDeviceDriver(Device)}");
     }
 
     /// <summary>

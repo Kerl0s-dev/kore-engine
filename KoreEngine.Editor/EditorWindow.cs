@@ -115,13 +115,8 @@ public partial class EditorWindow
         SceneManager.AssetsDirectory = Path.Combine(ProjectPanel.FindProjectRoot(), "Assets");
 
         RefreshPlayerSource();
-        if (_playerSource is not null)
+        if (_playerSource == null)
         {
-            Logger.Log($"[Player] Source résolue : {_playerSource.ExecutablePath}");
-        }
-        else
-        {
-            Logger.Warning("[Player] Aucun Player précompilé trouvé au démarrage.");
             EnginePaths.LogDiagnostic(Logger.Warning);
         }
     }

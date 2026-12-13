@@ -76,7 +76,6 @@ public class Renderer
         batch = new SpriteBatch(Gpu);
         meshPass = new MeshPass(Gpu);
         DriverName = "SDL_GPU";
-        Logger.Log($"Renderer : {DriverName}");
 
         ShaderCache.Init(this);
         PostProcess = new PostProcessor(this);

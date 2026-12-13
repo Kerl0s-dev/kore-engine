@@ -333,7 +333,6 @@ public class ScriptWatcher : IDisposable
             w.Deleted += OnChanged;
             w.Renamed += (s, e) => OnChanged(s, e);
             watchers.Add(w);
-            Logger.Log($"[ScriptWatcher] Surveillance : {dir}");
         }
 
         ScriptCompiler.OnCompileSuccess += OnCompileSuccess;
@@ -347,7 +346,6 @@ public class ScriptWatcher : IDisposable
         buildPending = true;
         timeSinceChange = 0f;
         lastError = "";
-        Logger.Log($"[ScriptWatcher] Changement détecté : {Path.GetFileName(e.FullPath)}");
     }
 
     void OnCompileSuccess()
@@ -365,7 +363,6 @@ public class ScriptWatcher : IDisposable
         if (scenePath != null && File.Exists(scenePath))
         {
             SceneManager.LoadSceneFromFile(scenePath);
-            Logger.Log($"[ScriptWatcher] Scène en attente de rechargement : {Path.GetFileNameWithoutExtension(scenePath)}");
         }
 
         // 4. Attendre 5 frames avant de forcer le déchargement pour s'assurer que le rechargement UI est terminé
@@ -374,7 +371,7 @@ public class ScriptWatcher : IDisposable
 
     void OnCompileError()
     {
-        Logger.Error($"[ScriptWatcher] Erreur : {lastError}");
+        Logger.Error($"Error : {lastError}");
     }
 
     public void FinalizeUnloadIfPending()
@@ -403,16 +400,12 @@ public class ScriptWatcher : IDisposable
 
             // 2. Optionnel : Appeler FinalizeUnload pour vérifier s'il y a des fuites d'ALC dans la console
             ScriptCompiler.FinalizeUnload();
-
-            Logger.Sucess("[Editor] Hot Reload appliqué avec succès !");
         }
 
         if (ScriptCompiler.PendingErrorNotification)
         {
             ScriptCompiler.PendingErrorNotification = false;
-            Logger.Error($"[Editor] Erreur interceptée : {lastError}");
             ScriptCompiler.RaiseCompileError();
-            Logger.Error("[Editor] Erreur lors du Hot Reload.");
         }
 
         if (!buildPending || ScriptCompiler.IsCompiling) return;
