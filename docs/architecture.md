@@ -1,4 +1,4 @@
-# KoreEngine — Architecture
+# KoreEngine — Architectu
 
 > Mis à jour à partir du code source complet le plus récent (archive du 18/10/2026). Remplace la version du 09/09/2026, qui décrivait encore un Hub WPF, `GameObject.LocalPosition`, `InputManager`, `RectRenderer` et une physique à gravité globale — tout cela a changé depuis.
 >
