@@ -1,87 +1,78 @@
 # KoreEngine — Hub et pipeline de build
 
-> Mis à jour à partir du code source complet le plus récent (archive du 18/10/2026). Remplace la version qui décrivait un Hub WPF avec bouton *Import* et menu « Refresh Dependencies » : le Hub a été **réécrit en SDL**.
+> **Référence technique** — Basé sur le code source du **18/10/2026**.
+>
+> *Remplace l'ancienne documentation décrivant un Hub WPF avec bouton Import et menu « Refresh Dependencies » : le Hub a été entièrement réécrit en **SDL3**.*
 
-## Le Hub (`KoreEngine.Hub`)
+## 1. Architecture du Hub (`KoreEngine.Hub`)
 
-Application **SDL3 pure** (SDL3, SDL3_image, SDL3_ttf), sans WPF ni ImGui : un mini-toolkit d'interface maison dessine directement sur un `SDL_Renderer`. Fenêtre redimensionnable (960×540, taille minimale), décorations natives de l'OS, police monospace embarquée (`Fonts/RobotoMono-VariableFont_wght.ttf`, copiée à côté de l'exécutable). Les paquets natifs Windows et Linux sont tous deux déclarés dans le `.csproj`. Le Hub ne référence ni `KoreEngine.Runtime.dll` ni `KoreEngine.Editor.dll` : il scaffolde des fichiers texte et pilote `dotnet` en sous-processus.
+**KoreEngine.Hub** est une application **SDL3 pure** *(SDL3, SDL3_image, SDL3_ttf)* sans WPF ni ImGui : un mini-toolkit maison dessine directement sur `SDL_Renderer`.
 
-### Écran principal
+* **Fenêtrage & Ressources** : Fenêtre redimensionnable (`960×540` min.), décorations natives de l'OS, police monospace embarquée (`Fonts/RobotoMono-VariableFont_wght.ttf` copiée à côté de l'exécutable) et paquets natifs Windows/Linux.
+* **Isolation complète** : Le Hub ne référence ni `KoreEngine.Runtime.dll` ni `KoreEngine.Editor.dll` ; il génère des fichiers texte et pilote `dotnet` en sous-processus.
 
-- **Liste de projets** (`ProjectList`) : une ligne par projet récent — nom et chemin, version du moteur, taille du dossier, date de dernière ouverture. Défilement à la molette, sélection au clic, **ouverture au double-clic**. Un projet dont le dossier a disparu est retiré automatiquement de la liste. Taille et version sont calculées en tâche de fond.
-- **Nouveau projet** et **Ouvrir** (activé quand un projet est sélectionné). Il n'y a pas, dans cette version, de bouton d'import d'un projet existant : la resynchronisation des dépendances se fait automatiquement à chaque ouverture (voir plus bas).
-- Une ligne de statut affiche le résultat de la dernière action.
+### Interface et architecture UI
 
-### Architecture de l'UI
+* **Écran principal** :
+  * **`ProjectList`** : Affiche nom, chemin, version du moteur, taille du dossier *(calculés en arrière-plan)* et date de dernière ouverture. Sélection au clic, **ouverture au double-clic**, défilement à la molette et nettoyage automatique des dossiers supprimés.
+  * **Actions** : **Nouveau projet** et **Ouvrir** *(la resynchronisation des dépendances étant automatique à l'ouverture, il n'y a plus de bouton Import)*. Une barre de statut indique le résultat de la dernière opération.
+* **Toolkit UI** : `HubWindow` *(boucle et file d'attente du thread principal)* pilote un `UiContext` (`TextCache`, `ImageCache`, entrées) et des `Widget` (`Label`, `ImageBox`, `Button`, `TextInput` monospace, `ProjectList`, `NewProjectDialog`, `LoadingDialog`). Les tâches longues s'exécutent en arrière-plan et reviennent via `RunOnMain`.
 
-`HubWindow` (fenêtre, boucle, file d'attente du thread principal) possède un `UiContext` (renderer, `TextCache`, `ImageCache`, entrées). Widgets (`Widget` : position, taille, `Visible`, `Enabled`, `Update`, `Draw`) : `Label`, `ImageBox`, `Button` (styles primaire/secondaire, événement `Click`), `TextInput` (une ligne ; Retour arrière, Suppr, flèches, Début/Fin, Ctrl+A, Ctrl+V ; suppose une police monospace), `ProjectList`, `NewProjectDialog`, `LoadingDialog`. Les opérations longues (création, build) tournent hors du thread de rendu et reviennent par `RunOnMain`.
+### Stockage local & Détection du moteur
 
-### Stockage local
-
-Dans le dossier `ApplicationData` de l'utilisateur, sous `KoreEngine/` :
-
-- `hub_settings.json` (`HubSettingsStore`) : `EngineDir` (dossier du moteur) et `LastProjectsDir` (dernier dossier parent choisi).
-- `recent_projects.json` (`RecentProjectsStore`) : liste des projets récents ; un fichier corrompu donne une liste vide.
-
-### Détection du moteur (`EngineLocator`)
-
-`EngineDir` des réglages, sinon `AutoDetect()` : remonte l'arborescence depuis `AppContext.BaseDirectory` à la recherche de `KoreEngine.slnx`. `IsValidEngineDir` vérifie la présence de `KoreEngine.Runtime.csproj` et `KoreEngine.Editor.csproj`. Si rien n'est trouvé, la création de projet affiche « Dossier du moteur introuvable ».
-
-### Création de projet (`NewProjectDialog` → `ProjectScaffolder.Create`)
-
-La boîte de dialogue demande un nom (identifiant C# valide `[A-Za-z_][A-Za-z0-9_]*`) et un dossier parent (bouton **Browse** → sélecteur de dossier natif). La création ne lance **pas** l'éditeur : le projet est ajouté à la liste, à ouvrir ensuite.
-
-`Create` vérifie que `KoreEngine.Runtime.dll` et `KoreEngine.Editor.dll` existent déjà compilées (dossier de sortie résolu par `ResolveEngineOutputDir`, qui préfère Release à Debug) et que le dossier cible est vide, puis génère :
-
-| Fichier | Rôle |
+| Composant | Rôle |
 | --- | --- |
-| `icon.ico` | Copié depuis le moteur. |
-| `Program.cs` | `new EditorWindow(name, 1280, 720).Run()` |
-| `{name}.csproj` | Jeu/éditeur — référence `KoreEngine.Runtime.dll` + `KoreEngine.Editor.dll` en `HintPath` ; SDL3-CS conditionné par l'OS (`SdlPackages.PlatformItemGroups`) ; exclut `Assets/**/*.cs` et `Player/**/*.cs` de la compilation (scripts compilés par Roslyn ; `Player/` a son propre `Main`). |
-| `{name}.Scripts.csproj` | Édition des scripts avec IntelliSense (référence uniquement `Runtime.dll`). Produit `{name}.Scripts.dll`. |
-| `{name}.sln` | Les trois projets : jeu, Scripts, Player. |
-| `Player/Program.cs` + `Player/{name}.Player.csproj` | Projet headless (`GameLoop`, aucune dépendance ImGui) — voir plus bas. |
-| `imgui.ini`, `Editor/Icons/*.png` | Copiés depuis le moteur (`Icons/` : `play`, `stop`, `pause`, `step`, `camera`, icônes de fichiers…). |
+| `hub_settings.json` | Stocke `EngineDir` et `LastProjectsDir` sous `ApplicationData/KoreEngine/` (`HubSettingsStore`). |
+| `recent_projects.json` | Liste des projets récents (`RecentProjectsStore` ; retourne une liste vide si corrompu). |
+| `EngineLocator` | Utilise `EngineDir` ou remonte l'arborescence depuis `AppContext.BaseDirectory` jusqu'à `KoreEngine.slnx`, en vérifiant `KoreEngine.Runtime.csproj` et `KoreEngine.Editor.csproj`. |
 
-`CopyEngineDependencies` copie ensuite les DLL dépendantes (ImGui.NET, Roslyn, …) et les binaires natifs de l'OS courant (à la racine du dossier de sortie, à côté de l'exe) dans `bin/Debug/net10.0`.
+## 2. Création et lancement de projet
 
-**⚠ Dossier `Packages/`** : `ProjectScaffolder.WritePackages` existe (elle copie le dossier `Packages/` situé à la racine du moteur vers `{projet}/Packages/`), mais **elle n'est pas appelée par `Create`** dans cette archive : il faut ajouter `WritePackages(engineDir, projectPath, Log);` à la suite de `WriteEditorIcons(...)`. Tant que ce n'est pas fait, un nouveau projet n'a pas de `Packages/` (le panneau Projet en crée un vide à l'ouverture). Le dossier `Packages/` du moteur n'existe pas non plus dans l'archive.
+### Création (`NewProjectDialog` → `ProjectScaffolder.Create`)
 
-### Lancement d'un projet (`EditorLauncher.OpenProject`)
+Demande un identifiant C# valide (`[A-Za-z_][A-Za-z0-9_]*`) et un dossier parent vide, vérifie que `Runtime.dll` et `Editor.dll` sont déjà compilées *(préférence Release sur Debug via `ResolveEngineOutputDir`)*, puis génère l'arborescence *(sans lancer l'éditeur immédiatement)* :
 
-Exécuté hors du thread de rendu, avec une fenêtre de chargement (`LoadingDialog` : nom du projet, étape en cours, barre indéterminée, temps écoulé, dernières lignes de log) :
+| Fichier / Dossier généré | Rôle |
+| --- | --- |
+| `Program.cs` | Point d'entrée éditeur : `new EditorWindow(name, 1280, 720).Run()`. |
+| `{name}.csproj` | Projet éditeur/jeu référençant `Runtime.dll` et `Editor.dll` en `HintPath` *(exclut `Assets/**/*.cs` compilés par Roslyn et `Player/**/*.cs`)*. |
+| `{name}.Scripts.csproj` | Projet dédié à l'IntelliSense des scripts *(référence uniquement `Runtime.dll`)*, produit `{name}.Scripts.dll`. |
+| `Player/Program.cs` & `.csproj` | Projet headless (`GameLoop`, sans ImGui) pour l'export joueur. |
+| `{name}.sln` | Regroupe les trois projets *(Jeu/Éditeur, Scripts, Player)*. |
+| `icon.ico`, `imgui.ini`, `Editor/Icons/*` | Ressources et icônes de l'éditeur copiées depuis le moteur. |
 
-1. **Synchronisation des dépendances** : `ProjectScaffolder.RefreshDependencies` (copie les DLL du moteur, à jour, dans le projet — et dans `Player/` s'il existe). Ignorée si le dossier moteur est inconnu.
-2. `dotnet clean` sur la `.sln` (échec non bloquant).
-3. `dotnet build -c Debug` sur `{name}.Scripts.csproj` (échec bloquant).
-4. `dotnet publish -c Debug -r {rid} --self-contained true -o bin/Debug/net10.0` sur `{name}.csproj` — on ne fait **pas** `dotnet build` sur la `.sln` avec un RID (NETSDK1134) et un simple `build` peut laisser l'apphost dépendant du framework. Le RID est `win-x64`/`win-arm64`/`linux-x64`/`linux-arm64`, sinon `PlatformNotSupportedException`.
-5. **Lancement** de `bin/Debug/net10.0/{name}[.exe]`, sortie redirigée. Si le processus se termine avec une erreur dans les 4 s, il est considéré comme planté au démarrage : la fenêtre de chargement affiche le **début** de sa sortie (une exception nomme souvent la DLL manquante). Sinon, la date de dernière ouverture est mise à jour.
+`CopyEngineDependencies` copie ensuite les DLL tierces *(ImGui.NET, Roslyn…)* et les binaires natifs de l'OS courant à côté de l'exécutable dans `bin/Debug/net10.0`.
 
-Cette séquence est systématique : on ne tourne jamais avec des `KoreEngine.Runtime/Editor.dll` périmées ni des binaires de script résiduels. `DotnetRunner` exécute chaque commande en process caché et streame stdout/stderr vers la fenêtre de chargement.
+> **⚠️ Dossier `Packages/` manquant à la création**
+> `ProjectScaffolder.WritePackages` existe mais **n'est pas appelée** par `Create` *(et le dossier `Packages/` est absent du moteur dans cette archive)*. Un nouveau projet n'a donc pas de dossier `Packages/` tant que le panneau Projet n'en crée pas un vide à l'ouverture.
 
-## Pipeline de build joueur — état actuel
+### Lancement (`EditorLauncher.OpenProject`)
 
-**Trois implémentations de « build joueur » coexistent, non unifiées.** Toutes copient maintenant `Assets/` **et** `Packages/` à côté de l'exécutable (ce qui est nécessaire : un jeu buildé lit ses ressources relativement à son propre exe, et `TextureCache.Resolve` ré-enracine les chemins `/Assets/…` et `/Packages/…` sur ces dossiers).
+Exécuté hors du thread de rendu avec suivi dans `LoadingDialog` *(via `DotnetRunner`)* :
 
-### 1. `KoreEngine.BuildService` (Runtime) — celle qui est branchée
+1. **Synchronisation** : `ProjectScaffolder.RefreshDependencies` met à jour les DLL du moteur dans le projet *(et `Player/`)* si `EngineDir` est connu.
+2. **Nettoyage** : `dotnet clean` sur la `.sln` *(non bloquant)*.
+3. **Scripts** : `dotnet build -c Debug` sur `{name}.Scripts.csproj` *(bloquant)*.
+4. **Publication** : `dotnet publish -c Debug -r {rid} --self-contained true -o bin/Debug/net10.0` sur `{name}.csproj` *(RID supportés : `win-x64`, `win-arm64`, `linux-x64`, `linux-arm64` ; évite l'erreur NETSDK1134 sur la `.sln`)*.
+5. **Exécution** : Lance `bin/Debug/net10.0/{name}[.exe]`. Si le processus quitte en erreur sous 4 secondes, `LoadingDialog` affiche le début de la sortie standard *(DLL manquante, etc.)* ; sinon, la date de dernière ouverture est mise à jour.
 
-Appelée par le bouton **Build** de la toolbar de l'éditeur. Publie `Player/{name}.Player.csproj` en `Release`, `--self-contained true`, pour le RID de la machine, dans `{projet}/Build/`, puis copie `Assets/` et `Packages/` (en excluant les fichiers `.cs`). Un build à la fois (`IsBuilding`).
+## 3. Pipeline de build joueur
 
-### 2. `KoreEngine.Hub.Services.BuildService` — non branchée à l'UI
+Trois implémentations coexistent actuellement dans le code base *(toutes copient `Assets/` et `Packages/` à côté de l'exécutable)* :
 
-Même projet `Player`, mais `--self-contained false`, `PublishSingleFile=false`. Plus aucun bouton du Hub ne l'appelle.
+| Implémentation | État | Particularités |
+| --- | --- | --- |
+| **`KoreEngine.BuildService`** *(Runtime)* | **Active** *(bouton **Build** de l'éditeur)* | Publie `Player/{name}.Player.csproj` en `Release` (`--self-contained true`) dans `{projet}/Build/`, copie `Assets/` et `Packages/` *(hors `.cs`)*. Un seul build à la fois (`IsBuilding`). |
+| **`KoreEngine.Hub.Services.BuildService`** | Non branchée | Publie le même projet `Player`, mais avec `--self-contained false` et `PublishSingleFile=false`. |
+| **`KoreEngine.Hub.Services.ProjectBuilder`** | Non branchée | Génère un `Player.csproj` éphémère dans `.player-build/` en `Release` *self-contained*, copie `{name}.Scripts.dll` (+ `.pdb`) et génère un `Program.cs` qui charge l'assembly de scripts et initialise `AudioManager`. **Seul chemin chargeant actuellement les scripts utilisateur.** |
 
-### 3. `KoreEngine.Hub.Services.ProjectBuilder` — non branchée
-
-Génère un `Player.csproj` éphémère dans `.player-build/`, publie en Release self-contained, puis copie `Assets/`, `Packages/` et `{name}.Scripts.dll` (+ `.pdb`). Son `Program.cs` généré charge `{name}.Scripts.dll` (le nom réel), crée le `GameLoop` **avant** de charger la scène, et initialise/ferme `AudioManager`. C'est le seul chemin qui charge correctement les scripts utilisateur.
-
-### Le `Player/Program.cs` généré par le scaffolder
+### Séquence de démarrage du `Player/Program.cs` généré
 
 ```csharp
 SceneManager.ScanAndRegisterScenes();
 ProjectSettings.Load();
 
-var loop = new GameLoop("{name}", 1280, 720);   // AVANT le chargement de la scène
+var loop = new GameLoop("{name}", 1280, 720);   // IMPÉRATIF avant LoadScene
 
 if (startupScene != null)      SceneManager.LoadScene(startupScene);
 else if (firstScene != null)   SceneManager.LoadSceneFromFile(firstScene);
@@ -92,20 +83,9 @@ loop.Run();
 AudioManager.Quit();
 ```
 
-L'ordre compte : `GameLoop` initialise `TextureCache` ; charger la scène avant lui laisserait toutes les textures à zéro (sprites, boutons et images invisibles, sans erreur). La scène de démarrage vient de `ProjectSettings.StartupScene` (défini dans l'éditeur via *Set as Startup Scene*), sinon de la première scène par ordre alphabétique.
+### Contraintes techniques du build
 
-### Comportement du jeu buildé (`GameLoop`)
-
-`GameLoop.UpdateViewportState()` renseigne chaque frame `SceneManager.ViewportWidth/Height`, la souris (`ViewportMouseX/Y/InBounds`) et `ViewWidth/ViewHeight` de la caméra de la scène à la taille de la fenêtre. Sans cela, l'UI (`UICanvas.ScaleX = 0`) ne s'afficherait pas. Voir `docs/architecture.md`.
-
-### self-contained : deux choix différents
-
-`KoreEngine.BuildService` (branchée) publie en `self-contained true` (l'exe embarque le runtime .NET, nettement plus gros, mais tourne sans installation) ; `Hub.Services.BuildService` publie en `false`. À trancher avant d'en brancher un autre.
-
-### Pas de trimming
-
-Aucun chemin n'active `PublishTrimmed` : `SceneSerializer` et `ScriptCompiler` s'appuient sur la réflexion (`Activator.CreateInstance`, scan des types chargés) ; le trimming les casserait silencieusement sans configuration explicite.
-
-### Chemins de ressources
-
-Le sélecteur de texture enregistre un chemin **absolu** dans la scène. `TextureCache.Resolve` le ré-enracine sur `Assets/` ou `Packages/` du dossier courant (projet dans l'éditeur, dossier de l'exe dans un jeu buildé), ce qui fait fonctionner un build copié sur une autre machine. Les chemins relatifs commençant par `Packages/` ou `Assets/` fonctionnent aussi. Les clips audio (`AudioSource.ClipPath`) ne passent pas par ce résolveur.
+* **Ordre d'initialisation (`GameLoop`)** : `GameLoop` initialise `TextureCache` et met à jour chaque frame `SceneManager.Viewport*`, la souris et `Camera.ViewWidth/Height` via `UpdateViewportState()`. Charger une scène avant `GameLoop` laisse toutes les textures à zéro *(UI et sprites invisibles sans erreur)*.
+* **Pas de trimming (`PublishTrimmed`)** : `SceneSerializer` et `ScriptCompiler` reposent sur la réflexion (`Activator.CreateInstance`, scan d'assemblies) ; le trimming casserait le moteur sans configuration dédiée.
+* **Résolution des chemins** : Les textures sont enregistrées avec un chemin absolu dans les scènes mais ré-enracinées dynamiquement sur `Assets/` ou `Packages/` via `TextureCache.Resolve` *(rendant le build portable)*. Les clips audio (`AudioSource.ClipPath`) ne passent pas encore par ce résolveur.
+* **Choix `self-contained`** : À trancher définitivement avant d'unifier les services de build (`true` dans l'éditeur vs `false` dans le service inutilisé du Hub).

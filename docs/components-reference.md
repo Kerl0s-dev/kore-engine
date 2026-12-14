@@ -1,250 +1,212 @@
 # KoreEngine — Référence des Components
 
-> Mis à jour à partir du code source complet le plus récent (archive du 18/10/2026). Couvre tous les composants du moteur et les APIs Runtime les plus utilisées depuis un script. Tous les types sont dans le namespace `KoreEngine`, sauf les composants UI (`KoreEngine.UI`).
+> **Référence API** — Basé sur le code source du **18/10/2026** et mis à jour le **26/10/2026** *(unités en **mètres**, `Collider` multi-formes, rotation physique dans `PhysicsBody`, suppression de `IsGrounded` — voir [`physics.md`](physics.md))*.
 >
-> **Changements majeurs depuis la version du 09/09/2026** : `Transform` est maintenant un composant (plus de `LocalPosition`/`WorldPosition` sur `GameObject`), `Owner` est devenu `gameObject`, `RectRenderer` n'existe plus, `InputManager`/`InputAction`/`InputAxis`/`InputMap` ont été remplacés par `Input` + `KeyCode`, `UIButton.OnClick` est un `KoreEvent`, et la physique a une restitution et une gravité `-9.81`.
->
-> **Mise à jour du 26/10/2026** : unités en **mètres**, `Collider` à formes multiples (boîte, cercle, capsule), rotation physique dans `PhysicsBody`, suppression de `PhysicsBody.IsGrounded`. Voir [`physics.md`](physics.md).
+> *Tous les types résident dans le namespace `KoreEngine`, à l'exception des composants UI (`KoreEngine.UI`). Remplace la version du 09/09/2026 (`Transform` composant, `Owner` → `gameObject`, suppression de `RectRenderer`, `InputManager` → `Input` + `KeyCode`, `UIButton.OnClick` en `KoreEvent`).*
 
-## `Component` (classe de base)
+---
+
+## 1. Noyau : `Component`, `GameObject` & `Transform`
+
+### `Component` *(classe de base)*
 
 | Membre | Rôle |
 | --- | --- |
-| `GameObject gameObject` | Objet propriétaire (setter interne). |
+| `GameObject gameObject` | Objet propriétaire *(setter interne)*. |
 | `Transform transform` | Raccourci vers `gameObject.transform`. |
-| `virtual void Update(float dt)` | Chaque frame de simulation (si Playing, non Paused, sauf Step). |
-| `virtual void Render(Renderer, Camera?)` | Chaque frame de rendu, indépendamment de Playing. |
-| `virtual void Start()` | Une seule fois quand Playing passe à `true`. |
-| `virtual void OnDestroy()` | Retrait du composant ou déchargement de scène. Libérer les ressources natives ici ; **peut être appelé plusieurs fois**, à écrire de façon idempotente. |
-| `virtual IEnumerable<InspectorField> GetInspectorFields()` | Vide par défaut → auto-draw par réflexion. |
-| `virtual IEnumerable<string> Serialize()` / `virtual void Deserialize(List<string>)` | Sérialisation personnalisée (listes, types complexes). |
+| `virtual void Start()` | Exécuté une seule fois lorsque `Playing` passe à `true`. |
+| `virtual void Update(float dt)` | Chaque frame de simulation *(si `Playing`, hors pause, ou sur Step)*. |
+| `virtual void Render(Renderer, Camera?)` | Chaque frame de rendu, indépendamment de `Playing`. |
+| `virtual void OnDestroy()` | Retrait du composant ou déchargement de scène. Libérer les ressources natives ici ; **doit être idempotent** *(peut être appelé plusieurs fois)*. |
+| `virtual IEnumerable<InspectorField> GetInspectorFields()` | Vide par défaut → affichage automatique par réflexion dans l'Inspector. |
+| `virtual IEnumerable<string> Serialize()` / `Deserialize(List<string>)` | Hooks de sérialisation personnalisée *(listes, structures complexes)*. |
 
-### Attributs (`Core/Attributes/`)
+#### Attributs (`Core/Attributes/`)
 
 | Attribut | Effet |
 | --- | --- |
-| `[NonSerialized]` | Exclu de la sérialisation **et** de l'auto-draw de l'Inspector. |
-| `[HideInInspector]` | Exclu de l'Inspector seulement (auto-draw). |
-| `[Range(min, max)]` | Slider borné dans l'Inspector pour `float`, `int`, `byte` (auto-draw uniquement ; n'impose pas les bornes à l'exécution). |
-| `[UnremovableComponent]` | Le menu *Remove Component* est grisé (`Transform`). |
+| `[NonSerialized]` | Exclut le champ de la sérialisation **et** de l'auto-draw de l'Inspector. |
+| `[HideInInspector]` | Masque le champ dans l'Inspector uniquement *(reste sérialisé)*. |
+| `[Range(min, max)]` | Affiche un slider borné dans l'Inspector pour `float`, `int`, `byte` *(n'impose pas les bornes à l'exécution)*. |
+| `[UnremovableComponent]` | Grise l'option *Remove Component* dans l'Inspector *(utilisé par `Transform`)*. |
 
-## `GameObject`
-
-| Membre | Rôle |
-| --- | --- |
-| `string Name` | |
-| `Transform transform` | Lève `InvalidOperationException` si l'objet n'a pas de `Transform`. |
-| `List<Component> Components`, `Scene? Scene` | |
-| `IReadOnlyList<GameObject> Children` | La liste `children` est publique ; le parent se lit via `transform.Parent`. |
-| `GameObject(string? name = null)` | Crée l'objet **avec** un `Transform`. |
-| `GameObject()` | Constructeur sans paramètre : **sans** `Transform` (utilisé par le chargement de scène, qui l'ajoute depuis le fichier). |
-| `AddComponent<T>(T)` / `AddComponent<T>()` | N'ajoute jamais un second `Transform` (renvoie l'existant). |
-| `RemoveComponent(Component)` | Appelle `OnDestroy()`. |
-| `GetComponent<T>()` / `GetComponent(Type)` | Premier composant assignable. |
-| `Update(dt)` / `Render(...)` | Récursifs sur les enfants. |
-| `Instantiate(Scene, Vector2? position = null)` | Clone l'objet et ses enfants (voir plus bas). |
-| `Destroy()` | `OnDestroy` des composants, destruction des enfants, retrait de la scène. |
-
-## `Transform` (composant, `[UnremovableComponent]`)
+### `GameObject`
 
 | Membre | Rôle |
 | --- | --- |
-| `Vector2 Position` | **Locale** (relative au parent). |
-| `float Rotation` | Locale, en degrés, **sens anti-horaire positif**. |
-| `Vector2 Scale` | Locale, défaut `(1, 1)`. |
-| `Vector2 WorldPosition` / `float WorldRotation` / `Vector2 WorldScale` | En lecture ; composent l'échelle et la rotation du parent. |
-| `GameObject? Parent` | Lecture seule. |
-| `SetParent(GameObject?, Scene?)` | **Préserve** position/rotation/échelle monde. `scene` est nécessaire pour (dé)rattacher aux racines. |
-| `IsDescendantOf(GameObject)`, `Translate(Vector2)`, `Rotate(float)` | |
+| `string Name` | Nom de l'objet dans la scène. |
+| `Transform transform` | Raccourci direct *(lève `InvalidOperationException` s'il est absent)*. |
+| `List<Component> Components` / `Scene? Scene` | Liste des composants attachés et scène parente. |
+| `IReadOnlyList<GameObject> Children` | Enfants directs *(la liste `children` est publique ; le parent se lit via `transform.Parent`)*. |
+| `GameObject(string? name = null)` | Crée l'objet **avec** un `Transform` par défaut *(le constructeur sans paramètre crée un objet vide pour le sérialiseur)*. |
+| `AddComponent<T>(...)` / `RemoveComponent(Component)` | Ajoute un composant *(empêche tout doublon de `Transform`)* ou le retire en appelant `OnDestroy()`. |
+| `GetComponent<T>()` / `GetComponent(Type)` | Retourne le premier composant assignable trouvé. |
+| `Update(dt)` / `Render(...)` | Exécution récursive sur l'objet et ses enfants. |
+| `Instantiate(Scene, Vector2? position = null)` | Clone récursivement l'objet et ses enfants *(voir section 6)*. |
+| `Destroy()` | Appelle `OnDestroy`, détruit les enfants et retire l'objet de la scène. |
 
-Inspector : X, Y, Rotation, Scale X, Scale Y (champs locaux).
-
-## `Scene`
-
-| Membre | Rôle |
-| --- | --- |
-| `string Name`, `List<GameObject> RootObjects`, `IEnumerable<GameObject> AllObjects` | `AllObjects` est aplati. |
-| `CollisionSystem Collisions` | |
-| `Camera Camera` | **Lève une exception si la scène n'a pas de caméra.** Le setter met aussi à jour `Camera.Main`. |
-| `FindCamera()` | Première `Camera` trouvée ; sinon crée un objet « Main Camera ». |
-| `Add(GameObject)` / `Remove(GameObject)` | `Remove` : `OnDestroy` récursif, détache, désenregistre les colliders. |
-| `Start()`, `Update(dt)`, `Render(Renderer)` | `Update` : composants hors `PhysicsBody` → `PhysicsBody` → `Collisions.Update`. |
-| `RefreshColliders()`, `RegisterColliders(GameObject)`, `DestroyAll()` | |
-
-## `SceneManager` (statique)
-
-`Current`, `CurrentSceneName`, `CurrentScenePath`, `AssetsDirectory`, `SaveLocked`, `ScanAndRegisterScenes()`, `SceneFiles()`, `LoadScene(name)`, `LoadSceneFromFile(path)` (sauvegarde la scène courante d'abord), `SaveCurrentScene()`, `ApplyPendingScene()`, `Update(dt)`, `Render(renderer)`, `NotifyStart()`, `UnloadScene()`, `NotifyPathRenamed(old, new)`, `OnSceneChanging`. État viewport partagé : `ViewportWidth/Height`, `ViewportMouseX/Y`, `ViewportMouseInBounds` (renseignés par le Game view dans l'éditeur, par `GameLoop` dans un jeu buildé).
-
-## `Camera`
+### `Transform` *(composant `[UnremovableComponent]`)*
 
 | Membre | Rôle |
 | --- | --- |
-| `float Zoom` | Défaut `1`. L'Inspector le borne à `[1, 10]` (`[Range(1, 10)]`) ; le code peut le dépasser. |
-| `int ViewWidth, ViewHeight` | Taille de vue en **pixels**. Recalées à chaque frame sur le Game view (éditeur) ou la fenêtre (jeu). |
-| `Color Color` | Couleur de fond (défaut noir). |
-| `virtual Vector2 Position` | En **mètres**. `gameObject.transform.WorldPosition` si attachée à un objet, sinon une position interne (`EditorCamera`). Le setter écrit `transform.Position`. |
+| `Vector2 Position` | Position **locale** *(relative au parent)*. |
+| `float Rotation` | Rotation locale en degrés, **sens anti-horaire positif**. |
+| `Vector2 Scale` | Échelle locale *(défaut `(1, 1)`)*. |
+| `Vector2 WorldPosition` / `float WorldRotation` / `Vector2 WorldScale` | Propriétés en lecture seule composant l'échelle et la rotation du parent. |
+| `GameObject? Parent` | Parent dans la hiérarchie *(lecture seule)*. |
+| `SetParent(GameObject?, Scene?)` | Modifie le parent en **préservant** position, rotation et échelle monde *(`scene` requis pour les racines)*. |
+| `IsDescendantOf(GameObject)`, `Translate(Vector2)`, `Rotate(float)` | Utilitaires de hiérarchie et de transformation locale. |
+
+---
+
+## 2. Scènes & Caméras
+
+### `Scene` & `SceneManager` *(statique)*
+
+* **`Scene`** : Expose `Name`, `RootObjects`, `AllObjects` *(aplati)*, `Collisions` (`CollisionSystem`), `Camera` *(lève une exception si absente ; `FindCamera()` sélectionne la première ou crée « Main Camera »)*, `Add`/`Remove`, `Start`, `Update(dt)` *(composants → `PhysicsBody` → `Collisions.Update`)*, `Render(Renderer)`, `RefreshColliders`, `RegisterColliders` et `DestroyAll`.
+* **`SceneManager`** : Gère le cycle de vie des scènes (`Current`, `CurrentSceneName`, `CurrentScenePath`, `AssetsDirectory`, `SaveLocked`, `ScanAndRegisterScenes`, `SceneFiles`, `LoadScene`, `LoadSceneFromFile`, `SaveCurrentScene`, `ApplyPendingScene`, `Update`, `Render`, `NotifyStart`, `UnloadScene`, `NotifyPathRenamed`, `OnSceneChanging`) ainsi que l'état viewport partagé (`ViewportWidth/Height`, `ViewportMouseX/Y`, `ViewportMouseInBounds`).
+
+### `Camera` *(et `EditorCamera`)*
+
+| Membre | Rôle |
+| --- | --- |
+| `float Zoom` | Défaut `1` *(borné à `[1, 10]` dans l'Inspector, libre par code)*. |
+| `int ViewWidth, ViewHeight` | Dimensions de vue en **pixels**, recalées chaque frame sur le Game view ou la fenêtre. |
+| `Color Color` | Couleur de fond *(noir par défaut)*. |
+| `virtual Vector2 Position` | Position en **mètres** (`transform.WorldPosition` si attachée à un objet ; écrit dans `transform.Position`). |
 | `static Camera Main` | Dernière caméra assignée via `Scene.Camera`. |
-| `WorldToScreen(Vector2)` / `ScreenToWorld(Vector2)` | Conversion Y-haut (monde, mètres) ↔ Y-bas (écran, pixels), centrée sur `Position`, échelle `Renderer.PixelsPerUnit × Zoom`. |
-| `RectangleF BoundsMeters` | Rectangle de vue en mètres (`ViewWidth / Zoom / PixelsPerUnit` × `ViewHeight / Zoom / PixelsPerUnit`). |
+| `WorldToScreen(Vector2)` / `ScreenToWorld(Vector2)` | Conversion monde *(mètres, Y vers le haut)* ↔ écran *(pixels, Y vers le bas)* selon `PixelsPerUnit × Zoom`. |
+| `RectangleF BoundsMeters` | Rectangle visible en mètres (`ViewWidth / Zoom / PixelsPerUnit` × `ViewHeight / Zoom / PixelsPerUnit`). |
 
-### `EditorCamera` (`KoreEngine.Editor`, hérite de `Camera`)
+> **`EditorCamera`** *(namespace `KoreEngine.Editor`, hérite de `Camera`)* : Jamais attachée à un `GameObject`. `Reset()` replace la caméra en `(0, 0)` avec un zoom de `1`.
 
-Jamais attachée à un `GameObject`. `Reset()` → position `(0, 0)`, zoom `1`.
+---
 
-## `SpriteRenderer`
+## 3. Rendu & Animation
 
-| Membre | Rôle |
-| --- | --- |
-| `IntPtr Texture`, `string TexturePath` | Via `TextureCache` (picker `TextureField`). |
-| `Vector2 Size` | Taille finale en **mètres**, avant `WorldScale` (défaut `1×1`). |
-| `Vector2 FrameSize` | Taille d'une frame de spritesheet en **pixels** (défaut `16×16`). |
-| `bool FlipX, FlipY` | |
-| `FilteringMode Filtering` | `Nearest`, `PixelArt`, `Linear` (défaut). |
-| `AnimationStateMachine? StateMachine` | Alimentée par l'`Animator`. |
-
-`Render` : ne dessine rien si `Texture` est nulle. Centré sur `WorldPosition`, `WorldScale` et `WorldRotation` appliqués (la rotation est envoyée à SDL avec le signe inversé, pour tourner dans le même sens que la physique). Avec une `StateMachine`, dessine via `DrawTexturePart` ; sans, loggue un avertissement et dessine la texture entière.
-
-**⚠ Animation de spritesheet** : `Render` remplace le `SourceRect` de la frame courante par `(0, 0, FrameSize.X, FrameSize.Y)` avant de dessiner. Le `SourceRect` calculé par `Animation` / `Animator` (ligne, colonne) n'est donc **pas utilisé** : le sprite affiche toujours la première frame de la feuille. À corriger pour que les animations s'affichent réellement.
-
-## `Collider`
+### `SpriteRenderer`
 
 | Membre | Rôle |
 | --- | --- |
-| `ColliderShapeType Shape` | `Box` (défaut), `Circle`, `Capsule`. |
-| `float Width, Height` | Dimensions locales en **mètres** (défaut `1 × 1`), avant `WorldScale`. Cercle : diamètre = `min(Width, Height)`. Capsule : verticale si `Height ≥ Width`, sinon horizontale. |
-| `float OffsetX, OffsetY` | Décalage en mètres ; suit la rotation de l'objet. |
-| `string Tag`, `bool IsTrigger` | |
-| `WorldShape GetWorldShape()` | Forme réelle dans le monde. |
-| `Rectangle Bounds` | AABB **englobant** la forme (rotation et échelle comprises). |
+| `IntPtr Texture` / `string TexturePath` | Texture chargée via `TextureCache` *(picker `TextureField`)*. |
+| `Vector2 Size` | Dimensions finales en **mètres** avant `WorldScale` *(défaut `1×1`)*. |
+| `Vector2 FrameSize` | Taille d'une frame de spritesheet en **pixels** *(défaut `16×16`)*. |
+| `bool FlipX, FlipY` | Miroir horizontal / vertical. |
+| `FilteringMode Filtering` | `Nearest`, `PixelArt`, `Linear` *(défaut)*. |
+| `AnimationStateMachine? StateMachine` | Machine d'états alimentée par l'`Animator`. |
+
+Le rendu est centré sur `WorldPosition` avec `WorldScale` et `WorldRotation` *(signe inversé pour SDL afin de correspondre au sens trigonométrique de la physique)*.
+
+> **⚠️ Bug connu — Animation de spritesheet**
+> `SpriteRenderer.Render` écrase actuellement le `SourceRect` de la frame courante par `(0, 0, FrameSize.X, FrameSize.Y)` avant de dessiner. La machine d'états avance correctement, mais seule la première frame de la feuille est affichée.
+
+### `Animator` & Machine d'états
+
+* **Types de base** : `AnimationFrame` (`SourceRect`, `Duration`), `Animation` (`Name`, `Frames`, `Loop`, `FromStrip(...)`) et `AnimationStateMachine` (`Add`, `AddTransition`, `SetDefault`, `GoTo`, `Update`, `CurrentState`, `CurrentFrame`, `IsFinished`).
+* **`Animator`** : Pilote automatiquement le `SpriteRenderer` à partir d'un `PhysicsBody` sur le même objet :
+  * `AnimationDefinition` : `Name`, `SizeX/Y`, `Row`, `StartCol`, `FrameCount`, `FrameDuration`, `Looping`.
+  * `AnimationCondition` : `Always`, `VelocityXAbsGreaterThan`, `VelocityXAbsLessThan`, `VelocityYGreaterThan`, `VelocityYLessThan`.
+  * `AnimationTransition` : `From`, `To`, `Condition`, `Threshold`.
+  * `Apply()` reconstruit la machine d'états *(appelée dans `Start()` et via le bouton « Apply »)*.
+
+---
+
+## 4. Physique & Audio
+
+### `Collider` *(détails dans [`physics.md`](physics.md))*
+
+| Membre | Rôle |
+| --- | --- |
+| `ColliderShapeType Shape` | `Box` *(défaut)*, `Circle`, `Capsule`. |
+| `float Width, Height` | Dimensions locales en **mètres** *(défaut `1 × 1`)* avant `WorldScale`. Cercle : diamètre `min(Width, Height)`. Capsule : verticale si `Height ≥ Width`. |
+| `float OffsetX, OffsetY` | Décalage local en mètres *(suit la rotation de l'objet)*. |
+| `string Tag` / `bool IsTrigger` | Identification et mode déclencheur sans résolution physique. |
+| `WorldShape GetWorldShape()` / `Rectangle Bounds` | Forme transformée dans le monde et AABB englobant. |
 | `float ComputeInertia(float mass)` | Moment d'inertie autour du centre du collider. |
 
-`OnCollision(Collider)` et `OnTriggerEnter(Collider)` sont **virtuels** sur `Component` : un script peut les surcharger. `Collider` les renvoie vers les autres composants de son `GameObject`, à chaque frame de chevauchement ; aucune normale ni point de contact n'est transmis. Détails dans [`physics.md`](physics.md).
+> **Callbacks** : Surcharger `OnCollision(Collider)` ou `OnTriggerEnter(Collider)` dans un `Component` du même `GameObject`. Appelés à chaque frame de chevauchement *(sans normale ni point de contact)*.
 
-## `PhysicsBody`
+### `PhysicsBody`
 
 | Membre | Rôle |
 | --- | --- |
-| `Vector2 Velocity` | En m/s. |
-| `bool IsStatic` | N'intègre ni vélocité ni gravité (mur/sol fixe). |
-| `float GravityScale` | Défaut `1`. |
-| `float Friction` | Défaut `0` ; amortissement exponentiel de `Velocity.X`. À laisser à `0` sur un corps qui roule. |
-| `float SurfaceFriction` | Défaut `0,4` ; coefficient de Coulomb, combiné `√(μA × μB)` au contact. |
-| `float Mass` | Défaut `1`. |
-| `float Restitution` | Défaut `0` (pas de rebond) ; `1` = rebond parfait. |
-| `float MaxFallSpeed` | Vitesse de chute maximale, en m/s. |
-| `bool FreezeRotation` | Défaut `true` : pas de rotation physique. Décocher pour un corps rigide complet. |
-| `float AngularVelocity` | En °/s, positif = anti-horaire. |
-| `float AngularDrag` | Défaut `0,05`. |
-| `ApplyForce(Vector2)` (÷ `Mass`) / `ApplyImpulse(Vector2)` | |
+| `Vector2 Velocity` | Vitesse linéaire en m/s. |
+| `bool IsStatic` | Désactive l'intégration de vitesse et de gravité *(sols, murs)*. |
+| `float GravityScale` / `float MaxFallSpeed` | Multiplicateur de gravité *(défaut `1`)* et vitesse de chute maximale en m/s. |
+| `float Friction` / `float SurfaceFriction` | Amortissement horizontal *(défaut `0`, laisser à `0` pour rouler)* et friction de Coulomb *(défaut `0,4`, combinée $\sqrt{\mu_A \times \mu_B}$)*. |
+| `float Mass` / `float Restitution` | Masse *(défaut `1`)* et rebond *(défaut `0` = aucun, `1` = élastique)*. |
+| `bool FreezeRotation` | Défaut `true` *(verrouille la rotation)*. Décocher pour un corps rigide complet. |
+| `float AngularVelocity` / `float AngularDrag` | Vitesse angulaire en °/s *(anti-horaire positif)* et amortissement *(défaut `0,05`)*. |
+| `ApplyForce(Vector2)` / `ApplyImpulse(Vector2)` | Applique une force *(divisée par `Mass`)* ou une impulsion instantanée. |
 
-`Update(dt)` : `Physics.CalculatePhysics` (gravité `Physics.gravity = -9.81` × `GravityScale` × `Mass`, friction), clamp de chute, intégration `transform.Position += Velocity * dt` (⚠ valeur **locale** — voir la limite pour les objets enfants dans `architecture.md`), puis, si `FreezeRotation` est faux, rotation autour du centre de masse.
+> **⚠️ Points d'attention Physique**
+> * **Murs statiques requis** : `CollisionSystem` ignore toute paire dont l'un des objets n'a pas de `PhysicsBody` — un mur fixe **doit** avoir un `PhysicsBody` avec `IsStatic = true`.
+> * **Gravité & enfants** : `Physics.CalculatePhysics` multiplie la gravité (`-9.81`) par `Mass`, `IsGrounded` a été supprimé, et l'intégration écrit dans `transform.Position` *(local)*.
 
-`IsGrounded` a été supprimé : il n'y a pour l'instant aucune API de détection du sol.
+### `AudioSource`
 
-**Collisions** : `CollisionSystem` (`KoreEngine.Physics` n'existe plus comme namespace, les types sont dans `KoreEngine`) ignore toute paire dont un des deux objets n'a pas de `PhysicsBody` : **un mur doit avoir un `PhysicsBody` avec `IsStatic`**.
+* **Propriétés** : `ClipPath`, `Volume` (`0`–`1`), `Pitch` (`0.1`–`3`), `Loop`, `Spatial2D` *(position synchronisée sur `WorldPosition` chaque frame ; listener fixe à l'origine)*, `PlayOnStart`.
+* **Contrôle** : `Play()`, `Stop()`, `Pause()`, `Resume()` *(boutons disponibles dans l'Inspector)* et `OnDestroy()` idempotent.
 
-## Animation
+---
 
-- **`AnimationFrame`** (struct) : `Rectangle SourceRect`, `float Duration`.
-- **`Animation`** : `Name`, `AnimationFrame[] Frames`, `Loop`. `Animation.FromStrip(...)` génère les frames d'une bande uniforme.
-- **`AnimationStateMachine`** : `Add(Animation)`, `AddTransition(from, to, Func<bool>)`, `SetDefault`, `GoTo`, `Update(dt)`, `CurrentState`, `CurrentFrame`, `IsFinished`.
+## 5. UI (`KoreEngine.UI`), Événements & Entrées
 
-### `Animator`
+### Composants UI
 
-| Type | Rôle |
-| --- | --- |
-| `AnimationDefinition` | `Name`, `SizeX/Y`, `Row`, `StartCol`, `FrameCount`, `FrameDuration`, `Looping`. |
-| `AnimationCondition` (enum) | `Always`, `VelocityXAbsGreaterThan`, `VelocityXAbsLessThan`, `VelocityYGreaterThan`, `VelocityYLessThan`. |
-| `AnimationTransition` | `From`, `To`, `Condition`, `Threshold`. |
+* **`UICanvas`** : Définit la résolution de référence (`ReferenceWidth/Height = 1920×1080`) et calcule `ScaleX/Y` d'après `SceneManager.ViewportWidth/Height`. `Add<T>(element)` crée un `GameObject` enfant *(le canvas doit déjà être dans la scène)*.
+* **`UIElement`** *(abstrait)* : `Rect` *(coordonnées de référence)*, `Visible`, `Canvas` et propriétés calculées `ScreenX/Y/Width/Height`.
+* **`UIImage`** : Affiche une texture (`Texture`/`TexturePath`, `Filtering = Linear`).
+* **`UIButton`** : Trois états visuels (`TextureNormal`, `TextureHover`, `TexturePressed`, repli sur `Normal`) et événement `KoreEvent OnClick` déclenché au clic gauche (`SDL.GetMouseState`) dans `ViewportMouse*`.
 
-`Definitions` / `Transitions` sont éditées via `ListField`. `Apply()` reconstruit la state machine (appelée dans `Start()` et par le bouton « Apply »). `Serialize()` / `Deserialize()` personnalisés. Cherche `PhysicsBody` et `SpriteRenderer` sur le même objet.
-
-## `AudioSource`
-
-`string ClipPath`, `float Volume` (0–1), `float Pitch` (0.1–3), `bool Loop`, `bool Spatial2D` (position de la piste synchronisée sur `WorldPosition` chaque frame ; listener SDL_mixer fixe à l'origine), `bool PlayOnStart`. `Play()` / `Stop()` / `Pause()` / `Resume()` (aussi en boutons dans l'Inspector, avec une ligne « Status »). `OnDestroy()` libère piste et audio, de façon idempotente.
-
-## UI (`KoreEngine.UI`)
-
-- **`UIElement`** (abstrait) : `Rectangle Rect` (coordonnées de référence), `bool Visible`, `UICanvas? Canvas`. `ScreenX/Y/Width/Height` = valeurs × `Canvas.ScaleX/Y`. `Render()` délègue à `Draw(Renderer)` si `Visible`.
-- **`UICanvas`** : `ReferenceWidth/Height` (1920×1080), `ScaleX/Y` = `SceneManager.ViewportWidth/Height ÷ Reference`. `Add<T>(element)` crée un `GameObject` enfant et y attache l'élément — **le canvas doit déjà être dans la scène**.
-- **`UIButton`** : `TextureNormal/Hover/Pressed` (+ chemins `…Path`), `KoreEvent OnClick`. Hover = souris dans le rectangle (via `SceneManager.ViewportMouse*`) ; clic déclenché à l'appui du bouton gauche (`SDL.GetMouseState`). Hover/pressed retombent sur la texture normale si absentes.
-- **`UIImage`** : `Texture`/`TexturePath`, `Filtering` (défaut `Linear`) ; dessine sans interaction.
-
-Menu *Create* de la Hierarchy : `UI Canvas`, `UI Button`, `UI Image` (composants vides, sans texture par défaut).
-
-### `KoreEvent` / `PersistentListener` (style `UnityEvent`)
+### `KoreEvent` & `PersistentListener` *(style `UnityEvent`)*
 
 ```csharp
-public KoreEvent OnClick = new();           // déclaré comme champ public
-// par code :
-button.OnClick.AddListener(() => Console.WriteLine("clic"));
+public KoreEvent OnClick = new(); // Affiché et éditable dans l'Inspector
+
+button.OnClick.AddListener(() => Console.WriteLine("Clic !"));
 button.OnClick.Invoke();
 ```
 
-| Membre | Rôle |
+* **`Listeners`** (`List<PersistentListener>`) : Édités dans l'Inspector et sérialisés (`TargetObject`, `ComponentType`, `MethodName`, `Argument`). Cible toute méthode publique d'instance `void` avec 0 ou 1 paramètre (`string`, `int`, `float`, `bool`), résolue par nom à chaque appel.
+* **`AddListener(Action)` / `RemoveListener(Action)`** : Abonnés dynamiques par code *(non sérialisés)*, exécutés après les listeners persistants lors de `Invoke()`.
+
+### `Input` *(statique)*
+
+Gère les entrées clavier (`NewFrame`, `HandleEvent`, `GetKey`, `GetKeyDown`, `GetKeyUp`, `GetAnyKey`, `GetAnyKeyDown`, `KeyCode`).
+
+> **⚠️ Comportement actuel d'`Input`**
+> Les méthodes ne suivent pas encore la convention Unity :
+> * `GetKey(k)` n'est vrai **que** durant la frame de réception d'un événement « touche enfoncée » *(et suit l'auto-répétition OS)*.
+> * `GetKeyDown(k)` reste vrai **indéfiniment** après la première pression *(non vidé au relâchement)*.
+> * `GetKeyUp(k)` reste toujours faux après la première pression.
+
+---
+
+## 6. Inspector, Prefabs & Utilitaires Runtime
+
+### Types de champs Inspector (`InspectorField`)
+
+Pour les composants ne surchargeant pas `GetInspectorFields()`, l'Inspector génère automatiquement les champs par réflexion (`float`, `int`, `byte`, `bool`, `string`, paires `XxxPath`/`Xxx`, `Vector2`, `Color`, `Rectangle`, enums, références `Component`/`GameObject` et `KoreEvent`).
+
+| Champ personnalisé | Usage |
 | --- | --- |
-| `List<PersistentListener> Listeners` | Listeners persistants, édités dans l'Inspector et sérialisés. |
-| `AddListener(Action)` / `RemoveListener(Action)` | Abonnés par code, **non** sérialisés. |
-| `Invoke()` | Listeners persistants, puis abonnés code. |
+| `TextField` / `ButtonField` | Texte en lecture seule (`Func<string>`) ou bouton d'action (`Action`, `Tooltip`). |
+| `FloatField` / `IntField` | Champ numérique ou `Slider` avec `Min`/`Max` et vitesse `Value`. |
+| `BoolField` / `StringField` / `EnumField` | Case à cocher, champ texte (`MaxLength = 64`) ou liste déroulante (`Names`). |
+| `TextureField` / `AudioClipField` | Sélecteurs de ressources scannant `Assets/` et `Packages/`. |
+| `ComponentRefField` / `GameObjectField` | Sélecteurs de références dans la scène. |
+| `KoreEventField` / `ListField` | Éditeur de listeners `KoreEvent` et listes dynamiques *(utilisé par `Animator`)*. |
 
-`PersistentListener` : `TargetObject` (nom du GameObject), `ComponentType` (nom du type), `MethodName`, `Argument` (chaîne). Méthodes éligibles : publiques, d'instance, `void`, 0 ou 1 paramètre `string`/`int`/`float`/`bool`. Résolution par nom à chaque appel.
+### Instanciation, Prefabs & Réglages
 
-## Input (`KoreEngine`, statique)
+* **`GameObject.Instantiate(Scene, Vector2? position = null)`** : Clone l'objet, ses enfants, ses composants et ses `KoreEvent` par sérialisation *(les références pointant hors de la hiérarchie clonée sont omises)*.
+* **`PrefabManager`** *(statique)* : `PrefabFiles()` *(liste des `.kprefab` sous `Assets/`)*, `Save(obj, path)` et `Instantiate(path, scene, parent?, position?)`.
+* **`ProjectSettings`** *(statique)* : `StartupScene`, `Load()` et `Save()` sur `Assets/ProjectSettings.txt`.
 
-| Membre | Comportement actuel |
-| --- | --- |
-| `NewFrame()` | À appeler en début de frame (fait par `EditorWindow`/`GameLoop`). |
-| `HandleEvent(SDL.Event)` | Alimente les ensembles internes depuis les événements clavier. |
-| `GetKey(KeyCode)` / `GetAnyKey()` | Vrai **seulement** quand un événement « touche enfoncée » a été reçu pendant la frame (suit l'auto-répétition de l'OS). |
-| `GetKeyDown(KeyCode)` / `GetAnyKeyDown()` | ⚠ Reste vrai **indéfiniment** après la première pression : l'ensemble interne n'est jamais vidé au relâchement. |
-| `GetKeyUp(KeyCode)` | ⚠ Faux après la première pression de la touche. |
+### Types de base
 
-Les noms ne suivent donc pas la convention d'Unity : en attendant un correctif, éviter `GetKeyDown`/`GetKeyUp` pour du gameplay. `KeyCode` mappe les codes de touches SDL.
-
-## Types de champs Inspector (`InspectorField` et dérivés)
-
-Tous ont `Label` (requis) et `ReadOnly`.
-
-| Type | Usage |
-| --- | --- |
-| `TextField` | Lecture seule (`Func<string> Get`). |
-| `FloatField` / `IntField` | `Get`/`Set`, `Value` (vitesse de drag), `Min`/`Max` (si égaux, pas de clamp), `Slider` (slider au lieu d'un drag, borné par `Min`/`Max`). |
-| `BoolField` | Checkbox. |
-| `StringField` | `InputText`, `MaxLength` (défaut 64). |
-| `EnumField` | Combo : `Names` + `Get`/`Set` par index. |
-| `TextureField` | Picker de textures, scanne `Assets/` et `Packages/`. |
-| `AudioClipField` | Picker `.wav/.mp3/.ogg/.flac`. |
-| `ComponentRefField` | Référence `Component`, picker filtré par type. |
-| `GameObjectField` | Référence `GameObject` (lecture via `Get`). |
-| `ButtonField` | Bouton d'action (`Action`), `Tooltip` optionnel. |
-| `KoreEventField` | Éditeur de `KoreEvent` (liste de listeners). |
-| `ListField` | Liste éditable (ajout/suppression/champs par item), `ItemContextActions`. Utilisé par `Animator`. |
-
-Pour les composants **sans** `GetInspectorFields()`, l'auto-draw par réflexion gère : `float`, `int`, `byte`, `bool`, `string` (avec picker de texture pour les paires `XxxPath`/`Xxx`), `Vector2`, `Color`, `Rectangle`, enums, références `Component` et `GameObject`, et `KoreEvent`.
-
-## Instanciation dynamique — `GameObject.Instantiate`
-
-```csharp
-GameObject clone = someObject.Instantiate(targetScene, position: null);
-```
-
-Round-trip de sérialisation (`SerializeObjectTree` → `DeserializeObjectTree`) : les composants, la hiérarchie d'enfants et les `KoreEvent` sont copiés. Les champs qui référencent un objet **hors** de la hiérarchie clonée ne sont **pas** recopiés — à réassigner après coup.
-
-## Prefabs — `PrefabManager` (statique)
-
-| Membre | Rôle |
-| --- | --- |
-| `PrefabFiles()` | Tous les `.kprefab` sous `Assets/`. |
-| `Save(GameObject obj, string path)` | Sérialise l'objet et ses enfants. |
-| `Instantiate(string path, Scene scene, GameObject? parent = null, Vector2? position = null)` | Désérialise et ajoute à `scene`, éventuellement sous `parent` et/ou à `position`. |
-
-## `ProjectSettings` (statique)
-
-`StartupScene` (`string?`), `Load()` / `Save()` sur `Assets/ProjectSettings.txt`.
-
-## Types de base
-
-- **`Vector2`** (struct, `float`) : `+ − * /`, `Zero`, `One`, `NegativeOne`, `Up (0, 1)`, `Down (0, −1)`, `Left`, `Right`, `Length()`, `LengthSquared()`, `Normalize()`, `Distance`, `DistanceSquared`, `Dot`, `Cross`, `Lerp`, `LerpUnclamped`.
-- **`Rectangle`** (struct, **`float`**, mètres) : `X, Y, Width, Height`, `Left/Right/Top/Bottom`, `Intersects(other)`.
-- **`Color`** (classe) : `R, G, B` (int), `Black/White/Red/Green/Blue`. Pas d'alpha (passé en `byte a` au `Renderer`).
-- **`Logger`** (statique) : `Log`, `Warning`, `Error(message, file?, line?)`, `Sucess` (sic), `Clear`, `Entries`, `OnLog`. Niveaux : `Info`, `Warning`, `Error`, `Sucess`.
+* **`Vector2`** *(struct `float`)* : Opérateurs `+ − * /`, constantes (`Zero`, `One`, `NegativeOne`, `Up (0,1)`, `Down (0,-1)`, `Left`, `Right`), `Length`, `LengthSquared`, `Normalize`, `Distance`, `DistanceSquared`, `Dot`, `Cross`, `Lerp`, `LerpUnclamped`.
+* **`Rectangle`** *(struct `float`, mètres)* : `X, Y, Width, Height`, `Left/Right/Top/Bottom`, `Intersects(other)`.
+* **`Color`** *(classe)* : `R, G, B` (`int`), constantes `Black`, `White`, `Red`, `Green`, `Blue` *(sans canal alpha)*.
+* **`Logger`** *(statique)* : `Log`, `Warning`, `Error(message, file?, line?)`, `Sucess` *(sic)*, `Clear`, `Entries`, `OnLog` *(niveaux : `Info`, `Warning`, `Error`, `Sucess`)*.
