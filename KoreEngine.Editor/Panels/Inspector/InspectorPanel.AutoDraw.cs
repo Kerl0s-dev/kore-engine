@@ -492,13 +492,16 @@ partial class InspectorPanel
 
     /// <summary>
     /// Picker de fichier filtré par extensions (audio, polices, …). Retourne "" pour None.
-    /// Quand les extensions sont toutes des images, il a les mêmes aperçus que le picker de textures :
-    /// miniature de la valeur actuelle dans le champ, grille de miniatures dans la popup.
+    /// Quand les extensions sont toutes des images, il a les mêmes aperçus que le picker de textures ; pour des matériaux
+    /// (.kmat), l'aperçu est une sphère dessinée avec leur shader : miniature de la valeur actuelle dans le champ,
+    /// grille de miniatures dans la popup.
     /// </summary>
     public static string DrawAssetPathField(string label, string currentPath, string[] extensions, string id)
     {
         bool images = extensions.Length > 0
             && extensions.All(e => ImageExtensions.Contains(e, StringComparer.OrdinalIgnoreCase));
+        bool materials = extensions.Length > 0
+            && extensions.All(e => string.Equals(e, ".kmat", StringComparison.OrdinalIgnoreCase));
         bool hasPath = !string.IsNullOrEmpty(currentPath);
 
         return DrawPicker(label, $"asset_{id}",
@@ -506,10 +509,12 @@ partial class InspectorPanel
             p => Path.GetFileName(p),
             filter => FilterAssets(extensions, filter),
             tooltip: p => p,
-            preview: images ? _ => TextureCache.Get(currentPath) : null,
-            drawItems: images ? DrawTextureGrid : null,
+            preview: images ? _ => TextureCache.Get(currentPath)
+                   : materials ? _ => MaterialPreview.Get(currentPath)
+                   : null,
+            drawItems: images ? DrawTextureGrid : materials ? DrawMaterialGrid : null,
             onOpen: RefreshAssetFiles,
-            popupSize: images ? new System.Numerics.Vector2(360, 400) : new System.Numerics.Vector2(280, 320)) ?? "";
+            popupSize: images || materials ? new System.Numerics.Vector2(360, 400) : new System.Numerics.Vector2(280, 320)) ?? "";
     }
 
     public static (IntPtr texture, string path) DrawTextureField(
@@ -550,7 +555,14 @@ partial class InspectorPanel
         return label;
     }
 
-    static void DrawTextureGrid(IEnumerable<string> paths, Action<string> pick)
+    static void DrawTextureGrid(IEnumerable<string> paths, Action<string> pick) =>
+        DrawThumbnailGrid(paths, pick, TextureCache.Get, withExtension: true);
+
+    static void DrawMaterialGrid(IEnumerable<string> paths, Action<string> pick) =>
+        DrawThumbnailGrid(paths, pick, MaterialPreview.Get, withExtension: false);
+
+    /// <summary>Grille de vignettes cliquables : thumbnail donne la texture de chaque fichier (Zero = pas encore prête).</summary>
+    static void DrawThumbnailGrid(IEnumerable<string> paths, Action<string> pick, Func<string, IntPtr> thumbnail, bool withExtension)
     {
         const float thumbSize = 64f;
         var style = ImGui.GetStyle();
@@ -563,7 +575,7 @@ partial class InspectorPanel
 
         foreach (var path in paths)
         {
-            IntPtr tex = TextureCache.Get(path);
+            IntPtr tex = thumbnail(path);
 
             ImGui.BeginGroup();
 
@@ -579,7 +591,7 @@ partial class InspectorPanel
                     new System.Numerics.Vector2(pos.X + thumbSize, pos.Y + thumbSize), 0xFF333333);
             }
 
-            ImGui.TextUnformatted(ThumbLabel(Path.GetFileName(path), thumbSize));
+            ImGui.TextUnformatted(ThumbLabel(withExtension ? Path.GetFileName(path) : Path.GetFileNameWithoutExtension(path), thumbSize));
             ImGui.EndGroup();
 
             if (ImGui.IsItemClicked()) pick(path);

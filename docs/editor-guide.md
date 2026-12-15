@@ -1,98 +1,194 @@
 # KoreEngine — Guide de l'éditeur
 
-> Documentation basée sur l'archive du **18/10/2026**.
+> Mis à jour à partir du code source complet le plus récent (archive du 18/10/2026).
 
-## 1. Démarrage et projets
+## Créer un projet
 
-* **Création via Kore Engine Hub** : cliquez sur **Nouveau projet**, renseignez un nom d'identifiant C# valide (`[A-Za-z_][A-Za-z0-9_]*`) et choisissez un dossier parent.
-* **Prérequis** : `KoreEngine.Runtime` et `KoreEngine.Editor` doivent avoir été compilés au moins une fois (`dotnet build KoreEngine.slnx`), faute de quoi le Hub bloque la création.
-* **Éditeur intégré** : chaque projet généré embarque son propre éditeur (boutons **Play / Pause / Stop** dans la même fenêtre). Pour produire un exécutable joueur sans éditeur, utilisez le bouton **Build** de la toolbar.
+Depuis **Kore Engine Hub** (recommandé) : bouton **Nouveau projet**, choisir un nom et un dossier parent. Le nom doit être un identifiant C# valide (`[A-Za-z_][A-Za-z0-9_]*`). Le Hub scaffolde le projet — voir `docs/hub-and-build.md` pour le détail de ce qui est généré — puis le projet apparaît dans la liste ; **Ouvrir** (ou double-clic) le compile et lance l'éditeur.
 
----
+Prérequis : `KoreEngine.Runtime` et `KoreEngine.Editor` doivent avoir été compilés au moins une fois (`dotnet build KoreEngine.slnx`) — le Hub refuse de créer un projet si leurs DLL sont introuvables.
 
-## 2. Interface et panels
+Chaque projet généré **est son propre éditeur** : le bouton Play/Pause/Stop bascule un mode de simulation dans la même fenêtre. Un export « joueur » (exécutable sans éditeur) passe par le bouton **Build** de la toolbar.
 
-| Zone / Panel | Fonction principale |
-| --- | --- |
-| **Hierarchy** | Affiche le nom de la scène et l'arborescence de ses `GameObject`. |
-| **Inspector** | Édite le nom de l'objet sélectionné, ses composants (`Transform` en tête) et le bouton *Add Component*. |
-| **Project** | Explore **Assets** (modifiable) et **Packages** (lecture seule) avec arbre de dossiers et grille d'icônes. |
-| **Console** | Filtre les logs (*Info*, *Warning*, *Error*, *Sucess*), recherche, *Auto-scroll*, *Clear* ; double-clic sur une erreur de script pour ouvrir Visual Studio à la bonne ligne. |
-| **Scene** | Vue d'édition centrée sur l'`EditorCamera` avec gizmos et sélection au clic. |
-| **Game** | Aperçu joueur via la caméra de la scène et sa couleur de fond. |
+## Interface générale
 
-> **Gestion des panels (`Window`)** : les panels sont dockables (disposition sauvée dans `imgui.ini`, état ouvert/fermé dans `Library/panels.txt`). Fermer un panel avec **×** ou via le menu **Window** suspend son rendu (fermer *Game* ne stoppe pas la simulation *Play*). `Show All Panels` réouvre l'ensemble des vues.
+- **Hierarchy** : arbre des `GameObject` de la scène courante, nom de la scène en en-tête.
+- **Inspector** : détail de l'objet sélectionné — nom, liste de composants (le `Transform` en premier), bouton *Add Component*.
+- **Project** : navigateur de fichiers — racines **Assets** (modifiable) et **Packages** (lecture seule), arbre de dossiers + grille de fichiers avec icônes.
+- **Console** : logs filtrables par niveau (Info / Warning / Error / Sucess), champ de recherche, *Auto-scroll*, bouton *Clear*. Les erreurs de compilation de script sont cliquables (double-clic → ouvre Visual Studio à la ligne exacte).
+- **Scene** (centre) : vue d'édition — `EditorCamera`, gizmos, sélection par clic.
+- **Game** : ce que verra le joueur — caméra de la scène, avec sa couleur de fond.
 
----
+Les panneaux sont dockables ; un nouveau panneau apparaît d'abord flottant (la disposition est mémorisée dans `imgui.ini`).
 
-## 3. Toolbar, raccourcis et navigation
+### Fermer et rouvrir les panels
 
-### Contrôles de la toolbar
+Chaque panel se ferme avec le **×** de son onglet. Le menu **Window** de la barre du haut liste tous les panels (Hierarchy, Inspector, Project, Console, Scene, Game, UI Editor, Timeline, Animation Preview) : une coche indique ceux qui sont ouverts, un clic les ouvre ou les ferme, et `Show All Panels` les rouvre tous.
 
-* **World / Local** (gauche) : bascule l'espace des gizmos ; un indicateur jaune signale une recompilation de scripts en cours.
-* **Play / Stop** (centre) : *Play* sauvegarde la scène, lance `Start()` et verrouille la sauvegarde ; *Stop* recharge la scène sauvegardée et quitte le mode simulation.
-* **Pause / Step** (centre) : *Pause* gèle `Update()` tout en gardant le rendu et l'édition actifs ; *Step* avance d'une frame en mode pause.
-* **Build** (droite) : publie un build joueur *self-contained* (Release, plateforme courante) dans `{projet}/Build/` et copie `Assets/` et `Packages/` à côté (libellé *Building...* pendant l'export, résultat dans la Console).
+- Un panel rouvert retrouve sa place dans la disposition (docking).
+- Les panels fermés le restent à la prochaine ouverture du projet (état noté dans `Library/panels.txt`).
+- Les vues **Scene**, **Game** et **UI Editor** ne sont plus dessinées tant que leur panel est fermé.
+- Fermer le Game view n'arrête pas le jeu en mode Play : seul son affichage est suspendu.
 
-### Raccourcis et navigation
+## Toolbar
 
-| Raccourci / Geste | Action |
+Barre horizontale sous la menu bar : bouton **World/Local** à gauche (espace des gizmos), icônes Play / Pause / Step au centre, bouton **Build** à droite. Pendant une recompilation de scripts, l'état s'affiche en jaune à côté du bouton World/Local.
+
+- **Play** : sauvegarde la scène courante, démarre la simulation (`Start()` sur les composants). La sauvegarde est verrouillée pendant le Play.
+- **Stop** (le bouton Play devient Stop, surligné) : recharge la scène depuis son fichier sauvegardé, remet Playing/Pause à faux.
+- **Pause** : suspend `Update()` sans arrêter le rendu — la scène reste visible et modifiable.
+- **Step** : disponible uniquement en pause, avance la simulation d'exactement une frame.
+- **Build** : publie un exécutable joueur (Release, plateforme courante, self-contained) dans `{projet}/Build/` et copie `Assets/` et `Packages/` à côté. Le libellé passe à « Building... » (désactivé) pendant l'opération ; succès/échec dans la Console.
+
+## Raccourcis clavier
+
+| Raccourci | Action |
 | --- | --- |
 | `Ctrl+S` | Sauvegarder la scène courante |
-| `Ctrl+R` | Réinitialiser la position et le zoom de l'`EditorCamera` |
-| `W` / `E` / `R` | Gizmos **Move** / **Rotate** / **Scale** |
+| `Ctrl+R` | Reset Camera (position + zoom de l'`EditorCamera`) |
+| `W` / `E` / `R` | Gizmo Move / Rotate / Scale |
 | `F` | Centrer l'`EditorCamera` sur l'objet sélectionné |
 | `Suppr` | Supprimer l'objet sélectionné |
-| **Clic molette + drag** | Panoramique (*Pan*) dans le Scene view |
-| **Ctrl + molette** | Zoom (`0.05` à `20`) centré sur le curseur dans le Scene view |
 
-* Les raccourcis sont inactifs lorsqu'un champ texte a le focus.
-* *À noter* : la fenêtre **Help > Keyboard Shortcuts** n'affiche actuellement que 5 raccourcis (`Ctrl+R`, `Ctrl+S`, `W`, `E`, `R`) sans `F` ni `Suppr`.
-* Le Scene view conserve l'`EditorCamera` et les gizmos actifs même pendant le mode *Play*.
+Ces raccourcis ne s'appliquent que si aucun champ texte n'a le focus. La fenêtre **Help > Keyboard Shortcuts** n'en liste que cinq (`Ctrl+R`, `Ctrl+S`, `W`, `E`, `R`) ; `F` et `Suppr` n'y figurent pas encore.
 
----
+## Scene view — navigation
 
-## 4. Game view, sélection et gizmos
+- **Clic molette + drag** : pan.
+- **Ctrl + molette** : zoom (de `0.05` à `20`), centré sur la souris.
+- **Ctrl+R** : réinitialise la caméra.
 
-* **Résolutions du Game view** : **Free** (suit la taille du panneau) ou **1920x1080**, **1280x720**, **1024x768** (échelle à ratio conservé avec bandes noires). L'UI (`UIButton`) est interactive sur le Game view uniquement en mode *Play*.
-* **Sélection d'objets** : clic dans la *Hierarchy*, clic dans le vide pour désélectionner, ou clic dans le *Scene view* sur un objet possédant un `Collider` ou un `SpriteRenderer` (les objets purement logiques, caméras ou UI se sélectionnent via la *Hierarchy*).
-* **Gizmos de Transform** :
-  * *Move* (`W`) : axe X rouge, axe Y vert, poignée centrale blanche (déplacement libre).
-  * *Scale* (`R`) : mêmes couleurs avec poignées carrées ; poignée centrale pour mise à l'échelle uniforme.
-  * *Rotate* (`E`) : anneau orange.
-* **Gizmos de Caméra** : cadre de vision (gris par défaut, **blanc épais** si l'objet est sélectionné), icône de caméra (`Editor/Icons/camera.png` ou croix de secours) et nom en haut à gauche. Non cliquable directement dans la vue.
-* **Overlay de Collider** : affiche la forme réelle (boîte orientée, cercle, capsule) en vert (ou jaune si *trigger*), plus l'**AABB englobante** semi-transparente lorsque la forme diffère de son AABB.
+Le Scene view utilise toujours l'`EditorCamera`, y compris pendant le Play : les gizmos restent actifs et l'on peut déplacer des objets en cours de simulation.
 
----
+## Game view
 
-## 5. Scènes, prefabs, skybox et inspector
+Rend la scène avec la caméra de la scène. Une liste déroulante choisit la résolution :
 
-### Hierarchy et Prefabs
+| Option | Effet |
+| --- | --- |
+| **Free** | La texture suit la taille du panneau (comme un jeu buildé redimensionnable). |
+| **1920x1080 / 1280x720 / 1024x768** | Résolution fixe ; l'image est mise à l'échelle en conservant le ratio (bandes noires). Avec 1920×1080, un `UICanvas` de référence 1920×1080 a une échelle de 1. |
 
-* **Actions contextuelles** : clic droit sur un objet (*Rename*, *Create* enfant, *Duplicate*, *Create Prefab*, *Delete* avec enfants) ou dans le vide (*Create* racine, *Instantiate Prefab*, *Save Scene*).
-* **Drag-and-drop** : reparente un objet sur un autre ou le ramène à la racine dans l'espace vide.
-* **Création rapide (*Create*)** : *Empty*, *Camera*, *Sprite*, *Physics Object* (`PhysicsBody` + `Collider`), *UI Canvas*, *UI Button*, *UI Image*.
-* **Prefabs (`.kprefab`)** : créés via *Create Prefab* dans `Assets/Prefabs/{Name}.kprefab` et instanciés depuis la *Hierarchy* ou le *Project Panel*.
+Le Game view est aussi celui qui fournit la position de la souris à l'UI du jeu : les `UIButton` réagissent à la souris **sur le Game view**, pendant le Play. Hors Play, l'UI s'affiche mais n'est pas interactive.
 
-### Réglages de scène et Skybox
+## Sélection d'objets
 
-Cliquez sur le **nom de la scène** en haut de la *Hierarchy* pour ouvrir ses réglages globaux dans l'Inspector :
+- **Clic dans la Hierarchy** : sélectionne l'objet.
+- **Clic dans le Scene view** : sélectionne l'objet sous le curseur. Cliquable s'il a un `Collider` ou un `SpriteRenderer` — les autres objets (logiques, caméras, UI) ne se sélectionnent que depuis la Hierarchy.
+- **Clic dans le vide** : désélectionne.
 
-* **6 faces cubemap** (images carrées `.png` ou `.bmp` de même taille) : **Right** (`+X`), **Left** (`-X`), **Top** (`+Y`), **Bottom** (`-Y`), **Front** (`+Z`), **Back** (`-Z`).
-* **Paramètres** : *Tint* (multiplicateur de couleur), *Rotation* (en degrés autour de l'axe vertical) et *Clear skybox*.
-* **Conditions d'affichage** : rendu uniquement lorsque les **6 faces** sont assignées et avec une caméra en **perspective** (Game view, Scene view 3D, aperçu Timeline ; pas en 2D orthographique). Si un fichier image est modifié sur disque, réassignez la face ou rechargez la scène.
+## Gizmos
 
-### Inspector et `KoreEvent`
+### Gizmos de transform
 
-* Affiche le nom, `Transform` (non supprimable, `[UnremovableComponent]`) et les composants dépliables (*Remove Component* via clic droit si autorisé).
-* Les champs suivent `GetInspectorFields()` ou l'auto-draw par réflexion (`[HideInInspector]`, `[NonSerialized]`, `[Range(min, max)]`), avec pickers dédiés pour textures, audio, `GameObject` et `Component`.
-* **Édition d'un `KoreEvent`** : chaque listener associe **Object** (résolu **par nom** — attention aux doublons et aux renommages), **Component**, **Method** (`public void` à 0 ou 1 paramètre `string`/`int`/`float`/`bool`, hors `object`) et **Arg**.
+Actifs sur l'objet sélectionné, dans le Scene view.
 
----
+- **Mode** : `W` (Move), `E` (Rotate), `R` (Scale).
+- **Espace** : bouton World/Local de la toolbar. En Local, les flèches suivent la rotation de l'objet.
+- **Move** : flèche rouge = axe X, verte = axe Y, poignée centrale blanche = déplacement libre.
+- **Scale** : mêmes couleurs, poignées carrées ; la poignée centrale scale uniformément.
+- **Rotate** : anneau orange.
 
-## 6. Project panel, hot-reload, audio et fermeture
+### Gizmos de caméra
 
-* **Project Panel** : double-clic ouvre une scène, instancie un prefab ou lance l'éditeur externe pour un script ; clic droit propose notamment **Set as Startup Scene** (`Assets/ProjectSettings.txt`), *Create* (*Folder*, *C# Script* avec `[UserScript]`, *Scene*) et *Refresh*. Renommer un `.cs` tente aussi de renommer sa classe unique si le nom correspond.
-* **Hot-reload des scripts** : après ~1,5 s sans modification d'un `.cs` sous `Assets/`, Roslyn recompile ; en cas de succès, la scène est sauvegardée puis rechargée et *Add Component* est rescanné.
-* **Audio (`AudioSource`)** : expose clip, *Volume*, *Pitch*, *Loop*, *Spatial 2D*, *Play On Start*, statut et boutons *Play / Stop* directement dans l'Inspector.
-* **Fermeture** : demande confirmation (*« Are you sure you want to quit Kore Engine? »*), sans alerte spécifique sur les modifications non sauvegardées.
+Chaque objet avec un composant `Camera` affiche dans le Scene view :
+
+- un **cadre** montrant exactement ce que voit la caméra (taille du Game view, `Zoom` pris en compte) — gris pour une caméra normale, **blanc et plus épais** pour la caméra de l'objet sélectionné ;
+- une **icône** de caméra à sa position (taille fixe à l'écran), teintée comme le cadre ; si `camera.png` est absent d'`Editor/Icons/`, une croix la remplace ;
+- le **nom** de l'objet dans le coin supérieur gauche.
+
+Le cadre suit l'objet quand on le déplace. Il n'est pas cliquable : sélectionner la caméra se fait depuis la Hierarchy.
+
+### Overlay de collider
+
+L'objet sélectionné qui a un `Collider` affiche sa **forme réelle** dans le Scene view : rectangle orienté, cercle ou capsule, qui suit la rotation de l'objet. Le contour est vert, ou jaune pour un trigger. Si la forme n'est pas confondue avec son AABB (objet tourné, cercle, capsule), l'**AABB englobant** (celui de la phase large) est tracé en transparence.
+
+## Hierarchy — actions
+
+- **Clic droit sur un objet** : renommer, sous-menu **Create** (enfant de cet objet), **Duplicate** (clone l'objet et ses enfants, rattaché au même parent), **Create Prefab**, **Delete**.
+- **Clic droit sur l'espace vide** : **Create** (à la racine), **Instantiate Prefab** (liste les `.kprefab` sous `Assets/`), **Save Scene**.
+- **Drag-and-drop** : glisser un objet sur un autre pour le reparenter ; dans l'espace vide pour le ramener à la racine.
+- **Menu Create** : Empty, Camera, Sprite, Physics Object (`PhysicsBody` + `Collider`), UI Canvas, UI Button, UI Image.
+
+Supprimer un parent supprime aussi ses enfants.
+
+## Réglages de scène — skybox
+
+Cliquer sur le **nom de la scène**, en haut de la Hierarchy, affiche les réglages globaux de la scène dans l'Inspector. Ils sont sauvegardés dans le fichier de scène.
+
+La **skybox** est un cubemap de 6 images carrées (`.png` ou `.bmp`), toutes de la même taille. Une face est assignée à chaque emplacement, dans l'ordre :
+
+| Emplacement | Axe |
+| --- | --- |
+| Right | +X |
+| Left | -X |
+| Top | +Y |
+| Bottom | -Y |
+| Front | +Z |
+| Back | -Z |
+
+- **Tint** multiplie les couleurs du ciel ; **Rotation** le fait tourner autour de l'axe vertical (en degrés).
+- Le ciel est dessiné **derrière tout le reste**, par les caméras en **perspective** uniquement : la Game view, la Scene view en mode 3D et l'aperçu de la Timeline. Il n'apparaît pas avec une caméra orthographique (2D).
+- Il n'est actif que lorsque les **6 faces** sont renseignées. `Clear skybox` les vide d'un coup.
+- Les images sont rechargées quand un chemin change ; si tu modifies un fichier image sur place, réassigne la face (ou recharge la scène) pour le voir.
+- Les images sont copiées avec `Assets/` lors du build.
+
+## Matériaux — aperçu
+
+Un matériau (`.kmat`) a un **aperçu en sphère** (éclairée, dessinée avec son shader), affiché à cinq endroits :
+
+- dans l'**Inspector**, en cliquant un `.kmat` du Project Panel (aperçu agrandi, shader, valeurs par défaut des paramètres, puis le texte du fichier) ;
+- en **miniature** sur le fichier dans le Project Panel ;
+- dans le **picker** de matériau (grille de miniatures) et, dans le champ, la miniature du matériau choisi ;
+- dans l'Inspector du **SpriteRenderer**, du **MeshRenderer** et de **PostProcessing**, via ce même champ `Material`.
+
+Les aperçus se mettent à jour quand le `.kmat` ou son shader changent (rechargement à chaud). Un matériau dont le shader est absent ou en erreur s'affiche comme une sphère grise, avec un message dans l'Inspector et dans la Console.
+
+## Prefabs
+
+Un prefab capture un `GameObject` et toute sa hiérarchie d'enfants dans un fichier `.kprefab` (même format texte que les scènes) :
+
+- **Créer** : clic droit sur un objet → **Create Prefab** (écrit `Assets/Prefabs/{Name}.kprefab`).
+- **Instancier** : clic droit sur l'espace vide de la Hierarchy → **Instantiate Prefab**, ou double-clic / clic droit → *Instantiate* sur un `.kprefab` dans le Project Panel.
+
+## Inspector
+
+- **Nom** de l'objet (champ en haut).
+- **Transform** : X, Y (position locale), Rotation (degrés), Scale X/Y. Il ne peut pas être supprimé (l'entrée du menu est grisée).
+- **En-tête de composant** : clic pour déplier/replier ; clic droit → **Remove Component** (grisé pour les composants `[UnremovableComponent]`).
+- **Add Component** : fenêtre de recherche listant tous les types de `Component` instanciables (moteur + scripts utilisateur), sauf `Transform` ; rescannée après chaque hot-reload.
+- **Champs** : un composant qui décrit ses champs (`GetInspectorFields`) est affiché tel quel ; sinon, tous ses champs publics sont affichés par réflexion. `[HideInInspector]` / `[NonSerialized]` masquent un champ ; `[Range(min, max)]` le transforme en slider borné.
+- **Pickers** : textures (miniatures), clips audio, références de `GameObject` / `Component` (avec recherche).
+- **Colonnes** : les libellés sont alignés à gauche, les widgets occupent la partie droite.
+
+### Éditer un `KoreEvent` (ex. `UIButton.OnClick`)
+
+Un champ `KoreEvent` s'affiche comme une liste de listeners. Pour chaque listener :
+
+1. **Object** : le `GameObject` cible (picker).
+2. **Component** : un des composants de cet objet.
+3. **Method** : une méthode publique `void` à 0 ou 1 paramètre (`string`, `int`, `float`, `bool`) — les méthodes héritées de `object` sont exclues.
+4. **Arg** : la valeur, si la méthode prend un paramètre.
+
+Boutons **Remove** (par listener) et **+ Add Listener**. La cible est identifiée **par le nom** de l'objet : deux objets de même nom → le premier est appelé, et renommer la cible casse le listener. Pour déclencher un chargement de scène ou quitter le jeu depuis un bouton, il faut un composant exposant par exemple `LoadScene(string)` ou `Quit()`.
+
+## Project Panel — gestion des fichiers
+
+- **Arbre de dossiers** (gauche) : clic droit → renommer, supprimer, afficher dans l'explorateur. **Packages** est en lecture seule (ni création, ni import, ni renommage, ni suppression).
+- **Grille de fichiers** (droite) : icône par type, **double-clic** pour ouvrir — scène → charge dans l'éditeur, prefab → instancie dans la scène courante, script → ouvre dans l'éditeur externe, autre → application par défaut.
+- **Menu contextuel d'un fichier** : *Open Scene*, **Set as Startup Scene** (écrit `ProjectSettings.txt`), *Instantiate* (prefab), *Edit* (script), Rename, Show in Explorer, Delete.
+- **Renommer** : un script `.cs` tente aussi de renommer la déclaration de classe à l'intérieur (uniquement si le fichier contient exactement une classe/struct/record du nom attendu — sinon renommage ignoré avec avertissement). Renommer la scène courante met à jour son chemin.
+- **Import** : dialogue de fichier natif pour copier un asset externe dans le dossier courant.
+- **Create** (clic droit sur l'espace vide) : Folder, **C# Script** (template avec `[UserScript]`), Scene. **Refresh** relit le dossier.
+
+## Scripts et hot-reload
+
+Toute sauvegarde d'un `.cs` sous `Assets/` déclenche (après ~1.5 s de silence) : recompilation Roslyn → si succès, sauvegarde + rechargement de la scène courante (les types de composants nouveaux ou modifiés sont immédiatement utilisables) → rescan du menu *Add Component*. **Les erreurs de compilation apparaissent dans la Console**, avec fichier et ligne, cliquables pour ouvrir le fichier dans Visual Studio.
+
+## Audio
+
+`AudioSource` expose : clip (picker), Volume, Pitch, Loop, Spatial 2D, Play On Start, une ligne de statut, et des boutons Play / Stop utilisables dans l'Inspector pour prévisualiser un son sans lancer le jeu.
+
+## Fermeture de l'éditeur
+
+Un popup de confirmation (« Are you sure you want to quit Kore Engine? ») s'affiche à la fermeture de la fenêtre. Pas d'indicateur de modifications non sauvegardées pour l'instant.

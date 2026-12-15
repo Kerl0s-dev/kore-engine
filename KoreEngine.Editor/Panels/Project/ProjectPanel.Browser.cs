@@ -120,6 +120,15 @@ partial class ProjectPanel
                 else
                     DrawIconPlaceholder(iconSize, 0xFF555555, "?");
             }
+            else if (ext == ".kmat")
+            {
+                // Matériau : une sphère dessinée avec son shader (prête dans une ou deux images)
+                IntPtr preview = MaterialPreview.Get(fullPath);
+                if (preview != IntPtr.Zero)
+                    ImGui.Image(preview, new System.Numerics.Vector2(iconSize, iconSize));
+                else
+                    DrawIconPlaceholder(iconSize, 0xFF444444, "KMAT");
+            }
             else
             {
                 IntPtr icon = EditorIcons.Get(ext);
