@@ -9,6 +9,7 @@
     <AssemblyName>Kore Engine Hub</AssemblyName>
     <AssemblyTitle>KoreEngine.Hub</AssemblyTitle>
     <ApplicationIcon Condition="'$(OS)' == 'Windows_NT'">icon.ico</ApplicationIcon>
+    <ApplicationIcon>icon.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>
