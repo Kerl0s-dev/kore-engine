@@ -10,6 +10,9 @@ public class DirectionalLight : Component
 
     [Range(0f, 8f)] public float Intensity = 1f;
 
+    /// <summary>Lumière ambiante : éclaire uniformément les faces non exposées à la lumière directe.</summary>
+    public Color Ambient = new Color(64, 64, 72);
+
     /// <summary>Projette des ombres (carte d'ombre 2048, filtrée) sur la zone visible de la caméra.</summary>
     public bool CastShadows = true;
 
@@ -25,7 +28,7 @@ public class DirectionalLight : Component
     {
         ToLight = (-transform.Forward).Normalize(),
         Color = new Vector3(Color.R / 255f, Color.G / 255f, Color.B / 255f) * Intensity,
-        Ambient = SceneManager.Current == null ? new Vector3(0f, 0f, 0f) : new Vector3(SceneManager.Current.Environment.Ambient.R / 255f, SceneManager.Current.Environment.Ambient.G / 255f, SceneManager.Current.Environment.Ambient.B / 255f) * SceneManager.Current.Environment.AmbientIntensity,
+        Ambient = new Vector3(Ambient.R / 255f, Ambient.G / 255f, Ambient.B / 255f),
         CastShadows = CastShadows,
         ShadowStrength = ShadowStrength,
         ShadowDistance = ShadowDistance
@@ -35,6 +38,7 @@ public class DirectionalLight : Component
     {
         yield return new ColorField { Label = "Color", Get = () => Color, Set = c => Color = c };
         yield return new FloatField { Label = "Intensity", Get = () => Intensity, Set = v => Intensity = v, Min = 0f, Max = 8f };
+        yield return new ColorField { Label = "Ambient", Get = () => Ambient, Set = c => Ambient = c };
         yield return new BoolField { Label = "Cast Shadows", Get = () => CastShadows, Set = v => CastShadows = v };
         yield return new FloatField { Label = "Shadow Strength", Get = () => ShadowStrength, Set = v => ShadowStrength = v, Min = 0f, Max = 1f };
         yield return new FloatField { Label = "Shadow Distance", Get = () => ShadowDistance, Set = v => ShadowDistance = v, Min = 5f, Max = 500f };
@@ -151,6 +155,9 @@ public sealed class SceneLighting
     public const int MaxLocalLights = 8;
 
     public LightData Directional = LightData.Default;
+
+    /// <summary>Vrai si la scène contient au moins une lumière. Sans lumière, les sprites restent à pleine luminosité.</summary>
+    public bool AnyLight;
     public readonly List<LocalLight> Locals = new();
 
     /// <summary>Scène sans aucune lumière : un soleil par défaut évite un rendu entièrement noir.</summary>
@@ -196,7 +203,9 @@ public sealed class SceneLighting
         }
 
         if (!foundDirectional && anyLight)
-            result.Directional = LightData.Default;
+            result.Directional = LightData.NoSun;
+
+        result.AnyLight = anyLight;
 
         return result;
     }

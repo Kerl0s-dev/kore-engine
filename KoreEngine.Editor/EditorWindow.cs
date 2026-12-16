@@ -115,8 +115,13 @@ public partial class EditorWindow
         SceneManager.AssetsDirectory = Path.Combine(ProjectPanel.FindProjectRoot(), "Assets");
 
         RefreshPlayerSource();
-        if (_playerSource == null)
+        if (_playerSource is not null)
         {
+            Logger.Log($"[Player] Source résolue : {_playerSource.ExecutablePath}");
+        }
+        else
+        {
+            Logger.Warning("[Player] Aucun Player précompilé trouvé au démarrage.");
             EnginePaths.LogDiagnostic(Logger.Warning);
         }
     }
@@ -222,6 +227,9 @@ public partial class EditorWindow
                 gamePanel?.ApplyPendingResize();
                 gamePanel?.RenderScene(SceneManager.Current);
             }
+
+            // Aperçus de matériaux demandés par l'interface à l'image précédente (au plus 2 par image)
+            MaterialPreview.Update(Renderer);
 
             // Écran réel : clear + panneaux ImGui.
             Renderer.Clear(new Color(115, 115, 115));

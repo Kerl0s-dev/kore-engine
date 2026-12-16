@@ -23,6 +23,18 @@ public sealed class Shader : IDisposable
     /// <summary>Pipeline avec mélange alpha (sprites).</summary>
     public IntPtr Pipeline { get; private set; }
 
+    /// <summary>
+    /// Pipeline des sprites éclairés par les lumières de la scène (voir SpriteLighting). Zero si le shader ne peut pas l'être
+    /// (il définit son propre point d'entrée "main") ou si sa variante n'a pas pu être compilée : ses sprites restent alors non éclairés.
+    /// </summary>
+    public IntPtr LitPipeline { get; private set; }
+
+    /// <summary>Code HLSL du shader pour un maillage (null = inutilisable sur un maillage). Voir MeshPass.GetMaterialPipeline.</summary>
+    internal string? MeshHlslSource { get; }
+
+    /// <summary>Dossier du fichier shader, pour résoudre ses #include.</summary>
+    internal string IncludeDirectory { get; }
+
     /// <summary>Pipeline sans mélange (post-processing), créé à la demande.</summary>
     public IntPtr OpaquePipeline
     {
@@ -46,17 +58,24 @@ public sealed class Shader : IDisposable
     readonly IntPtr device;
     readonly SpriteBatch batch;
     IntPtr gpuShader;
+    IntPtr litGpuShader;
     IntPtr opaquePipeline;
     readonly int uniformFloats;
 
     Shader(string sourcePath, IntPtr device, SpriteBatch batch, IntPtr gpuShader, IntPtr pipeline,
-        int numUniformBuffers, IReadOnlyList<ShaderParam> parameters)
+        int numUniformBuffers, IReadOnlyList<ShaderParam> parameters, IntPtr litGpuShader, IntPtr litPipeline, int litUniformBuffers,
+        string? meshHlslSource, string includeDirectory)
     {
+        MeshHlslSource = meshHlslSource;
+        IncludeDirectory = includeDirectory;
         SourcePath = sourcePath;
         this.device = device;
         this.batch = batch;
         this.gpuShader = gpuShader;
+        this.litGpuShader = litGpuShader;
         Pipeline = pipeline;
+        LitPipeline = litPipeline;
+        if (litPipeline != IntPtr.Zero) batch.RegisterLit(litPipeline, litUniformBuffers);
         NumUniformBuffers = numUniformBuffers;
         Params = parameters;
 
@@ -123,15 +142,45 @@ public sealed class Shader : IDisposable
             return null;
         }
 
+        // Variante éclairée : mêmes sprites, multipliés par l'éclairage de la scène. Un échec n'empêche pas le shader de fonctionner.
+        IntPtr litGpuShader = IntPtr.Zero, litPipeline = IntPtr.Zero;
+        uint litBuffers = 0;
+        if (parsed.LitHlslSource != null)
+        {
+            try
+            {
+                uint litSamplers;
+                (litGpuShader, litSamplers, litBuffers) =
+                    GpuShaderCompiler.FromHLSLNative(device, parsed.LitHlslSource, "main", ShaderCross.ShaderStage.Fragment, includeDir);
+
+                litPipeline = batch.CreatePipeline(litGpuShader, blend: true);
+                if (litPipeline == IntPtr.Zero) throw new Exception(SDL.GetError());
+            }
+            catch (Exception ex)
+            {
+                Logger.Warning($"[Shader] '{path}' : variante éclairée indisponible, ses sprites ne seront pas éclairés ({ex.Message})");
+                if (litGpuShader != IntPtr.Zero) SDL.ReleaseGPUShader(device, litGpuShader);
+                litGpuShader = litPipeline = IntPtr.Zero;
+            }
+        }
+
         var formats = SDL.GetGPUShaderFormats(device);
-        Logger.Log($"[Shader] '{path}' prêt : {numSamplers} sampler(s), {numUniformBuffers} uniform buffer(s), {shaderParams.Count} paramètre(s), format {((formats & SDL.GPUShaderFormat.DXIL) != 0 ? "DXIL" : "SPIR-V/MSL")}");
-        return new Shader(path, device, batch, gpuShader, pipeline, (int)numUniformBuffers, shaderParams);
+        Logger.Log($"[Shader] '{path}' prêt : {numSamplers} sampler(s), {numUniformBuffers} uniform buffer(s), {shaderParams.Count} paramètre(s), éclairage {(litPipeline != IntPtr.Zero ? "oui" : "non")}, format {((formats & SDL.GPUShaderFormat.DXIL) != 0 ? "DXIL" : "SPIR-V/MSL")}");
+        return new Shader(path, device, batch, gpuShader, pipeline, (int)numUniformBuffers, shaderParams, litGpuShader, litPipeline, (int)litBuffers,
+            parsed.MeshHlslSource, includeDir);
     }
 
     public void Dispose()
     {
         if (Pipeline != IntPtr.Zero) { SDL.ReleaseGPUGraphicsPipeline(device, Pipeline); Pipeline = IntPtr.Zero; }
         if (opaquePipeline != IntPtr.Zero) { SDL.ReleaseGPUGraphicsPipeline(device, opaquePipeline); opaquePipeline = IntPtr.Zero; }
+        if (LitPipeline != IntPtr.Zero)
+        {
+            batch.UnregisterLit(LitPipeline);
+            SDL.ReleaseGPUGraphicsPipeline(device, LitPipeline);
+            LitPipeline = IntPtr.Zero;
+        }
+        if (litGpuShader != IntPtr.Zero) { SDL.ReleaseGPUShader(device, litGpuShader); litGpuShader = IntPtr.Zero; }
         if (gpuShader != IntPtr.Zero) { SDL.ReleaseGPUShader(device, gpuShader); gpuShader = IntPtr.Zero; }
         CurrentUniforms = null;
     }
@@ -239,6 +288,15 @@ public sealed class ParsedShader
     public List<ShaderParam> Params { get; init; } = new();
     public List<ShaderTextureParam> Textures { get; init; } = new();
     public string FinalHlslSource = "";
+
+    /// <summary>Variante éclairée du fragment shader (sprites). Null si le shader définit son propre "main".</summary>
+    public string? LitHlslSource;
+
+    /// <summary>
+    /// Code du shader pour un maillage (voir MeshPass.BuildMaterialFragmentHlsl) : déclarations, paramètres et Fragment().
+    /// Null si le shader définit son propre "main" : il ne peut pas servir sur un maillage.
+    /// </summary>
+    public string? MeshHlslSource;
 }
 
 public static class ShaderTemplate
@@ -269,7 +327,9 @@ public static class ShaderTemplate
         (string hlslCode, int hlslStartLine) = ExtractHlslBlock(source);
 
         ParseProperties(propsBlock, shader);
-        shader.FinalHlslSource = BuildFragmentHlsl(hlslCode, hlslStartLine, shader);
+        shader.FinalHlslSource = BuildFragmentHlsl(hlslCode, hlslStartLine, shader, lit: false)!;
+        shader.LitHlslSource = BuildFragmentHlsl(hlslCode, hlslStartLine, shader, lit: true);
+        shader.MeshHlslSource = BuildMeshHlsl(hlslCode, hlslStartLine, shader);
         return shader;
     }
 
@@ -352,8 +412,17 @@ public static class ShaderTemplate
         }
     }
 
-    private static string BuildFragmentHlsl(string userHlsl, int startLine, ParsedShader shader)
+    /// <summary>
+    /// Assemble le fragment shader : conventions, paramètres, code utilisateur, point d'entrée.
+    /// lit = variante des sprites éclairés : l'éclairage (buffer 0) et la fonction SpriteLight sont ajoutés, les paramètres passent
+    /// au buffer 1, et le résultat de Fragment() est multiplié par l'éclairage. Null si le shader définit son propre "main" :
+    /// nous ne pouvons pas y insérer l'éclairage.
+    /// </summary>
+    private static string? BuildFragmentHlsl(string userHlsl, int startLine, ParsedShader shader, bool lit)
     {
+        bool customMain = Regex.IsMatch(userHlsl, @"\bfloat4\s+main\s*\(");
+        if (lit && customMain) return null;
+
         var sb = new StringBuilder();
 
         // Convention SDL_Renderer
@@ -368,6 +437,9 @@ public static class ShaderTemplate
 
             """);
 
+        if (lit)
+            sb.Append(SpriteLighting.Hlsl).Append("\n\n");
+
         foreach (var tex in shader.Textures)
         {
             sb.Append($"Texture2D {tex.Name} : register(t{tex.Slot}, space2);\n");
@@ -378,7 +450,8 @@ public static class ShaderTemplate
 
         if (shader.Params.Count > 0)
         {
-            sb.Append($"cbuffer KoreParams : register(b0, space3) {{ float4 _kp[{shader.Params.Count}]; }};\n");
+            // Éclairé : le buffer 0 est celui de l'éclairage, les paramètres sont au buffer 1
+            sb.Append($"cbuffer KoreParams : register(b{(lit ? 1 : 0)}, space3) {{ float4 _kp[{shader.Params.Count}]; }};\n");
             foreach (var p in shader.Params)
             {
                 string swizzle = p.Type switch
@@ -398,7 +471,18 @@ public static class ShaderTemplate
         sb.Append("\n\n");
 
         // Point d'entrée "main" exigé par SDL_GPURenderState
-        if (!Regex.IsMatch(userHlsl, @"\bfloat4\s+main\s*\("))
+        if (lit)
+        {
+            sb.Append("""
+                float4 main(float4 color : COLOR0, float2 uv : TEXCOORD0, float2 world : TEXCOORD1) : SV_Target
+                {
+                    float4 result = Fragment(uv, color);
+                    result.rgb *= SpriteLight(world);
+                    return result;
+                }
+                """);
+        }
+        else if (!customMain)
         {
             sb.Append("""
                 float4 main(float4 color : COLOR0, float2 uv : TEXCOORD0) : SV_Target
@@ -408,6 +492,63 @@ public static class ShaderTemplate
                 """);
         }
 
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// Code du shader tel qu'il s'insère dans le fragment shader des maillages (qui fournit déjà la texture principale,
+    /// "Tex" / "Samp", les ombres et l'éclairage). Le contrat est celui des sprites : Fragment(uv, color) renvoie la couleur de
+    /// surface, que le moteur éclaire ensuite. Limite : les textures déclarées dans Properties lisent la texture principale
+    /// (comme pour les sprites, elles ne sont liées nulle part pour l'instant).
+    /// </summary>
+    private static string? BuildMeshHlsl(string userHlsl, int startLine, ParsedShader shader)
+    {
+        if (Regex.IsMatch(userHlsl, @"\bfloat4\s+main\s*\(")) return null;
+
+        var sb = new StringBuilder();
+        sb.Append("""
+            #define u_texture Tex
+            #define u_sampler Samp
+
+            float4 SampleMainTex(float2 uv)
+            {
+                return Tex.Sample(Samp, uv);
+            }
+
+            """);
+
+        foreach (var tex in shader.Textures)
+        {
+            sb.Append($"#define {tex.Name} Tex\n");
+            sb.Append($"#define {tex.Name}_Sampler Samp\n");
+        }
+        if (shader.Textures.Count > 0)
+        {
+            // Pas de collage "tex##_Sampler" : le nom de la texture est lui-même une macro (alias de Tex), le collage donnerait "Tex_Sampler"
+            sb.Append("#define SampleTex(tex, uv) Tex.Sample(Samp, uv)\n\n");
+        }
+
+        if (shader.Params.Count > 0)
+        {
+            // Le buffer 0 est celui des maillages : les paramètres sont au buffer 1
+            sb.Append($"cbuffer KoreParams : register(b1, space3) {{ float4 _kp[{shader.Params.Count}]; }};\n");
+            foreach (var p in shader.Params)
+            {
+                string swizzle = p.Type switch
+                {
+                    ShaderParamType.Float => ".x",
+                    ShaderParamType.Float2 => ".xy",
+                    ShaderParamType.Float3 => ".xyz",
+                    _ => ""
+                };
+                sb.Append($"#define {p.Name} _kp[{p.Slot}]{swizzle}\n");
+            }
+            sb.Append('\n');
+        }
+
+        sb.Append($"#line {startLine}\n");
+        sb.Append(userHlsl);
+        sb.Append("\n\n");
         return sb.ToString();
     }
 

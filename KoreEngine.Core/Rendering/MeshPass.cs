@@ -29,19 +29,27 @@ public sealed class TargetDepth
 /// <summary>Lumière directionnelle envoyée au shader : direction VERS la lumière, couleur * intensité, ambiante, ombres.</summary>
 public struct LightData
 {
-    public Vector3 ToLight; // direction vers la lumière (normalisée)
-    public Vector3 Color; // couleur * intensité de la lumière (0..1)
-    public Vector3 Ambient; // couleur * intensité de l'ambiante (0..1)
+    public Vector3 ToLight;
+    public Vector3 Color;
+    public Vector3 Ambient;
     public bool CastShadows;
     public float ShadowStrength;
     public float ShadowDistance;
+
+    /// <summary>Scène éclairée seulement par des lumières locales : pas de soleil, ambiante faible.</summary>
+    public static LightData NoSun => new()
+    {
+        ToLight = new Vector3(0f, 1f, 0f),
+        Color = new Vector3(0f, 0f, 0f),
+        Ambient = new Vector3(0.1f, 0.1f, 0.12f)
+    };
 
     /// <summary>Soleil par défaut d'une scène sans aucune lumière : sans ombre.</summary>
     public static LightData Default => new()
     {
         ToLight = new Vector3(-0.35f, 0.8f, -0.5f).Normalize(),
-        Color = new Vector3(0f, 0f, 0f),
-        Ambient = new Vector3(SceneManager.Current?.Environment.Ambient.R / 255f ?? 0f, SceneManager.Current?.Environment.Ambient.G / 255f ?? 0f, SceneManager.Current?.Environment.Ambient.B / 255f ?? 0f) * (SceneManager.Current?.Environment.AmbientIntensity ?? 0f)
+        Color = new Vector3(1f, 1f, 1f),
+        Ambient = new Vector3(0.25f, 0.25f, 0.28f)
     };
 }
 
@@ -65,6 +73,9 @@ public sealed unsafe class MeshPass : IDisposable
         public float Radius;
         public bool CastShadows, ReceiveShadows;
         public int LightStart, LightCount;   // lumières locales choisies pour cet objet, dans lightPool / lightIndexPool
+        public IntPtr Pipeline;              // pipeline d'un matériau (Zero = pipeline par défaut)
+        public float[]? Params;              // paramètres du matériau (buffer 1 du fragment shader)
+        public int ParamBuffers;             // nombre d'uniform buffers du fragment shader du matériau
     }
 
     const string VertexShaderHLSL = @"
@@ -262,6 +273,10 @@ public sealed unsafe class MeshPass : IDisposable
     readonly GpuTexture dummyMap;     // 1 x 1, valeur 1 : liées au shader quand il n'y a pas de vraie carte d'ombre
     readonly GpuTexture dummyArray;   // idem, tableau de 6 couches
     IntPtr pipeline;
+    IntPtr vertexShader;   // gardé vivant : les pipelines des matériaux le réutilisent
+
+    // Pipelines des matériaux, par shader (un shader rechargé est un nouvel objet, donc un nouveau pipeline)
+    readonly Dictionary<Shader, (IntPtr Pipeline, int UniformBuffers)> materialPipelines = new();
 
     public bool HasDraws => draws.Count > 0;
 
@@ -279,8 +294,74 @@ public sealed unsafe class MeshPass : IDisposable
 
     void CreatePipeline()
     {
-        IntPtr vs = GpuShaderCompiler.FromHLSLNative(ctx.Device, VertexShaderHLSL, "main", ShaderCross.ShaderStage.Vertex).Shader;
+        vertexShader = GpuShaderCompiler.FromHLSLNative(ctx.Device, VertexShaderHLSL, "main", ShaderCross.ShaderStage.Vertex).Shader;
         IntPtr fs = GpuShaderCompiler.FromHLSLNative(ctx.Device, FragmentShaderHLSL, "main", ShaderCross.ShaderStage.Fragment).Shader;
+
+        pipeline = CreatePipelineFor(fs);
+        SDL.ReleaseGPUShader(ctx.Device, fs);
+
+        if (pipeline == IntPtr.Zero)
+            throw new Exception($"Pipeline 3D impossible à créer : {SDL.GetError()}");
+    }
+
+    /// <summary>
+    /// Fragment shader d'un matériau : celui des maillages (éclairage, ombres, reflet), dont la couleur de surface
+    /// (texture * teinte) est remplacée par le Fragment() du shader du matériau (voir ShaderTemplate.BuildMeshHlsl).
+    /// </summary>
+    public static string BuildMaterialFragmentHlsl(string materialHlsl)
+    {
+        const string surface = "float4 albedo = Tex.Sample(Samp, input.UV) * BaseColor;";
+        const string entry = "float4 main(PSInput input) : SV_Target0";
+
+        if (!FragmentShaderHLSL.Contains(surface) || !FragmentShaderHLSL.Contains(entry))
+            throw new InvalidOperationException("Fragment shader des maillages modifié : BuildMaterialFragmentHlsl à mettre à jour.");
+
+        string hlsl = FragmentShaderHLSL.Replace(surface, "float4 albedo = Fragment(input.UV, BaseColor);");
+        return hlsl.Insert(hlsl.IndexOf(entry, StringComparison.Ordinal), materialHlsl + "\n");
+    }
+
+    /// <summary>
+    /// Pipeline du matériau (compilé au premier usage), ou Zero si son shader ne peut pas servir sur un maillage ou ne se compile
+    /// pas : le maillage est alors dessiné normalement. L'erreur n'est loguée qu'une fois.
+    /// </summary>
+    IntPtr GetMaterialPipeline(Shader shader, out int uniformBuffers)
+    {
+        if (materialPipelines.TryGetValue(shader, out var known))
+        {
+            uniformBuffers = known.UniformBuffers;
+            return known.Pipeline;
+        }
+
+        IntPtr result = IntPtr.Zero;
+        uint buffers = 0;
+
+        try
+        {
+            if (shader.MeshHlslSource == null)
+                throw new Exception("le shader définit son propre point d'entrée \"main\" : il ne peut pas servir sur un maillage");
+
+            string hlsl = BuildMaterialFragmentHlsl(shader.MeshHlslSource);
+            var (fs, _, uniforms) = GpuShaderCompiler.FromHLSLNative(ctx.Device, hlsl, "main", ShaderCross.ShaderStage.Fragment, shader.IncludeDirectory);
+            result = CreatePipelineFor(fs);
+            SDL.ReleaseGPUShader(ctx.Device, fs);
+            buffers = uniforms;
+
+            if (result == IntPtr.Zero) throw new Exception(SDL.GetError());
+        }
+        catch (Exception ex)
+        {
+            result = IntPtr.Zero;
+            Logger.Error($"[Matériau] '{shader.SourcePath}' inutilisable sur un maillage, rendu normal : {ex.Message}");
+        }
+
+        materialPipelines[shader] = (result, (int)buffers);
+        uniformBuffers = (int)buffers;
+        return result;
+    }
+
+    IntPtr CreatePipelineFor(IntPtr fs)
+    {
+        IntPtr vs = vertexShader;
 
         var colorTarget = new SDL.GPUColorTargetDescription { Format = ctx.SwapchainFormat }; // opaque : pas de mélange
 
@@ -335,20 +416,19 @@ public sealed unsafe class MeshPass : IDisposable
                 }
             };
 
-            pipeline = SDL.CreateGPUGraphicsPipeline(ctx.Device, in info);
+            return SDL.CreateGPUGraphicsPipeline(ctx.Device, in info);
         }
-
-        SDL.ReleaseGPUShader(ctx.Device, vs);
-        SDL.ReleaseGPUShader(ctx.Device, fs);
-
-        if (pipeline == IntPtr.Zero)
-            throw new Exception($"Pipeline 3D impossible à créer : {SDL.GetError()}");
     }
 
     public void Add(Mesh mesh, Matrix4x4 model, Matrix4x4 viewProjection, float r, float g, float b, float a,
         IntPtr texture, SceneLighting lighting, Vector3 cameraPosition, float smoothness, Vector3 center, float radius,
-        bool castShadows, bool receiveShadows)
+        bool castShadows, bool receiveShadows, Shader? material = null)
     {
+        IntPtr materialPipeline = IntPtr.Zero;
+        int materialBuffers = 0;
+        if (material != null)
+            materialPipeline = GetMaterialPipeline(material, out materialBuffers);
+
         // Au plus 8 lumières locales atteignent cet objet : on garde les plus fortes
         Span<int> chosen = stackalloc int[SceneLighting.MaxLocalLights];
         int count = lighting.SelectFor(center, radius, chosen);
@@ -378,7 +458,10 @@ public sealed unsafe class MeshPass : IDisposable
             CastShadows = castShadows,
             ReceiveShadows = receiveShadows,
             LightStart = start,
-            LightCount = count
+            LightCount = count,
+            Pipeline = materialPipeline,
+            Params = materialPipeline != IntPtr.Zero ? material!.CurrentUniforms : null,
+            ParamBuffers = materialBuffers
         });
     }
 
@@ -440,6 +523,7 @@ public sealed unsafe class MeshPass : IDisposable
 
         var pass = SDL.BeginGPURenderPass(cmd, [color], 1, in depthInfo);
         SDL.BindGPUGraphicsPipeline(pass, pipeline);
+        IntPtr bound = pipeline;
 
         Matrix4x4* vertexUniforms = stackalloc Matrix4x4[3];
         float* fragmentUniforms = stackalloc float[FragmentFloats];
@@ -460,8 +544,23 @@ public sealed unsafe class MeshPass : IDisposable
             // Les ombres ne valent que si ce maillage fait partie du lot pour lequel elles ont été calculées (même éclairage)
             bool shadowed = d.ReceiveShadows && ReferenceEquals(d.Lighting, first.Lighting);
 
+            // Matériau : son pipeline remplace celui par défaut (même vertex shader, mêmes ressources 0..2)
+            IntPtr wanted = d.Pipeline != IntPtr.Zero ? d.Pipeline : pipeline;
+            if (wanted != bound)
+            {
+                SDL.BindGPUGraphicsPipeline(pass, wanted);
+                bound = wanted;
+            }
+
             PackFragmentUniforms(fragmentUniforms, d, shadows, shadowed);
             SDL.PushGPUFragmentUniformData(cmd, 0, (IntPtr)fragmentUniforms, (uint)(FragmentFloats * sizeof(float)));
+
+            // Paramètres du matériau : buffer 1 (absent si le compilateur l'a supprimé parce qu'aucun paramètre n'est lu)
+            if (d.Params != null && d.Params.Length > 0 && d.ParamBuffers >= 2)
+            {
+                fixed (float* p = d.Params)
+                    SDL.PushGPUFragmentUniformData(cmd, 1, (IntPtr)p, (uint)(d.Params.Length * sizeof(float)));
+            }
 
             SDL.BindGPUFragmentSamplers(pass, 0,
             [
@@ -533,8 +632,13 @@ public sealed unsafe class MeshPass : IDisposable
 
     public void Dispose()
     {
+        foreach (var entry in materialPipelines.Values)
+            if (entry.Pipeline != IntPtr.Zero) SDL.ReleaseGPUGraphicsPipeline(ctx.Device, entry.Pipeline);
+        materialPipelines.Clear();
+
         if (pipeline != IntPtr.Zero) SDL.ReleaseGPUGraphicsPipeline(ctx.Device, pipeline);
-        pipeline = IntPtr.Zero;
+        if (vertexShader != IntPtr.Zero) SDL.ReleaseGPUShader(ctx.Device, vertexShader);
+        pipeline = vertexShader = IntPtr.Zero;
         shadowPass?.Dispose();
         dummyMap.Dispose();
         dummyArray.Dispose();

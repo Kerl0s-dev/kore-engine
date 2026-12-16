@@ -188,11 +188,11 @@ public class PostProcessing : Component
     {
         var entry = entries[index];
 
-        yield return new BoolField { Label = "Enabled", Get = () => entry.Enabled, Set = v => { entry.Enabled = v; Save(); } };
+        yield return new BoolField { Label = $"##{index}##Enabled", Get = () => entry.Enabled, Set = v => { entry.Enabled = v; Save(); } };
 
         yield return new AssetPathField
         {
-            Label = "Material",
+            Label = $"##{index}##Material",
             Extensions = new[] { ".kmat" },
             Get = () => entry.MaterialPath,
             Set = v => { entry.MaterialPath = v; entry.Params.Text = ""; Save(); }

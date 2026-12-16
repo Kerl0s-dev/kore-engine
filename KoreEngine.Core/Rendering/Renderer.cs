@@ -37,6 +37,11 @@ public class Renderer
     readonly TargetDepth screenDepth = new();
     SceneLighting lighting = SceneLighting.Default;
 
+    // Sprites éclairés : état posé par SetSpriteShader, consommé par Quad (position monde des coins)
+    float[]? spriteLights;
+    bool litSprites;
+    Camera? litCamera;
+
     /// <summary>Batch 2D : utilisé par Shader pour créer ses pipelines.</summary>
     internal SpriteBatch Batch => batch;
 
@@ -76,6 +81,7 @@ public class Renderer
         batch = new SpriteBatch(Gpu);
         meshPass = new MeshPass(Gpu);
         DriverName = "SDL_GPU";
+        Logger.Log($"Renderer : {DriverName}");
 
         ShaderCache.Init(this);
         PostProcess = new PostProcessor(this);
@@ -88,6 +94,8 @@ public class Renderer
         meshPass.Discard();
         screenDepth.Cleared = false;
         lighting = SceneLighting.Default;
+        spriteLights = null;
+        litSprites = false;
         batch.SetState(IntPtr.Zero, null);
         currentTarget = null;
         renderScale = 1f;
@@ -100,10 +108,34 @@ public class Renderer
     /// </summary>
     public void SetShader(Shader? shader, bool opaque = false)
     {
+        litSprites = false;
+
         if (shader == null)
             batch.SetState(IntPtr.Zero, null);
         else
             batch.SetState(opaque ? shader.OpaquePipeline : shader.Pipeline, shader.CurrentUniforms);
+    }
+
+    /// <summary>
+    /// Shader (null = rendu normal) des sprites suivants, avec ou non l'éclairage de la scène (lit).
+    /// L'éclairage ne s'applique que si la scène contient une lumière (sinon le rendu est inchangé) et si le shader peut
+    /// l'être. À défaire après le dessin avec SetShader(null).
+    /// </summary>
+    public void SetSpriteShader(Shader? shader, bool lit)
+    {
+        if (lit && lighting.AnyLight)
+        {
+            IntPtr pipeline = shader != null ? shader.LitPipeline : batch.LitPipeline;
+            if (pipeline != IntPtr.Zero)
+            {
+                spriteLights ??= SpriteLighting.Pack(lighting);
+                batch.SetState(pipeline, shader?.CurrentUniforms, spriteLights);
+                litSprites = true;
+                return;
+            }
+        }
+
+        SetShader(shader);
     }
 
     readonly HashSet<string> reportedSdlErrors = new();
@@ -257,7 +289,7 @@ public class Renderer
 
         if (angleDeg == 0.0)
         {
-            batch.AddQuad(texture,
+            AddQuadLit(texture,
                 cx - hw, cy - hh, cx + hw, cy - hh,
                 cx - hw, cy + hh, cx + hw, cy + hh,
                 u0, v0, u1, v1, r, g, b, a);
@@ -278,6 +310,25 @@ public class Renderer
         Corner(hw, -hh, out float x1, out float y1);
         Corner(-hw, hh, out float x2, out float y2);
         Corner(hw, hh, out float x3, out float y3);
+
+        AddQuadLit(texture, x0, y0, x1, y1, x2, y2, x3, y3, u0, v0, u1, v1, r, g, b, a);
+    }
+
+    /// <summary>Ajoute le quad au batch ; pour un sprite éclairé, avec la position monde de chaque coin.</summary>
+    void AddQuadLit(IntPtr texture,
+        float x0, float y0, float x1, float y1, float x2, float y2, float x3, float y3,
+        float u0, float v0, float u1, float v1, float r, float g, float b, float a)
+    {
+        if (litSprites && litCamera != null)
+        {
+            var w0 = litCamera.ScreenToWorld(new Vector2(x0, y0));
+            var w1 = litCamera.ScreenToWorld(new Vector2(x1, y1));
+            var w2 = litCamera.ScreenToWorld(new Vector2(x2, y2));
+            var w3 = litCamera.ScreenToWorld(new Vector2(x3, y3));
+            batch.AddQuad(texture, x0, y0, x1, y1, x2, y2, x3, y3, u0, v0, u1, v1, r, g, b, a,
+                w0.X, w0.Y, w1.X, w1.Y, w2.X, w2.Y, w3.X, w3.Y);
+            return;
+        }
 
         batch.AddQuad(texture, x0, y0, x1, y1, x2, y2, x3, y3, u0, v0, u1, v1, r, g, b, a);
     }
@@ -332,17 +383,25 @@ public class Renderer
     // ---------------------------------------------------------------
 
     /// <summary>Éclairage appliqué aux maillages dessinés ensuite (directionnelle, points, spots : voir SceneLighting.Collect).</summary>
-    public void SetLighting(SceneLighting data) => lighting = data;
+    public void SetLighting(SceneLighting data)
+    {
+        lighting = data;
+        spriteLights = null;   // recalculé au prochain sprite éclairé
+    }
 
     /// <summary>Compatibilité : remplace uniquement la lumière directionnelle.</summary>
-    public void SetDirectionalLight(LightData data) => lighting = new SceneLighting { Directional = data };
+    public void SetDirectionalLight(LightData data)
+    {
+        lighting = new SceneLighting { Directional = data };
+        spriteLights = null;
+    }
 
     /// <summary>
     /// Dessine un maillage avec test de profondeur. "model" = matrice monde de l'objet ;
     /// la vue et la projection viennent de la caméra (perspective ou orthographique).
     /// </summary>
     public void DrawMesh(Mesh mesh, Matrix4x4 model, Camera camera, Color color, IntPtr texture = default, float smoothness = 0.25f,
-        bool castShadows = true, bool receiveShadows = true)
+        bool castShadows = true, bool receiveShadows = true, Shader? material = null)
     {
         if (batch.HasQuads) FlushQuads(); // les sprites déjà demandés doivent passer avant ce maillage
 
@@ -356,7 +415,7 @@ public class Renderer
         meshPass.Add(mesh, model, camera.ViewProjectionMatrix,
             N(color.R), N(color.G), N(color.B), N(color.A),
             texture != IntPtr.Zero ? texture : batch.WhiteTexture,
-            lighting, camera.Position3, Math.Clamp(smoothness, 0f, 1f), center, radius, castShadows, receiveShadows);
+            lighting, camera.Position3, Math.Clamp(smoothness, 0f, 1f), center, radius, castShadows, receiveShadows, material);
     }
 
     /// <summary>Charge une image (.png / .bmp) en texture GPU. Le handle retourné est un GpuTexture.Handle.</summary>
@@ -371,6 +430,7 @@ public class Renderer
     {
         if (camera?.Projection == CameraProjection.Perspective) return; // sprites 2D : pas encore placés en perspective
         Place(ref x, ref y, ref w, ref h, ref angle, camera);
+        litCamera = camera;
 
         float u0 = flipX ? 1f : 0f, u1 = flipX ? 0f : 1f;
         float v0 = flipY ? 1f : 0f, v1 = flipY ? 0f : 1f;
@@ -386,6 +446,7 @@ public class Renderer
         if (camera?.Projection == CameraProjection.Perspective) return;
 
         Place(ref x, ref y, ref w, ref h, ref angle, camera);
+        litCamera = camera;
 
         float uA = src.X / tw, uB = (src.X + src.Width) / tw;
         float vA = src.Y / th, vB = (src.Y + src.Height) / th;

@@ -77,6 +77,12 @@ public class SpriteRenderer : RenderableComponent
         }
     }
 
+    /// <summary>
+    /// Éclairé par les lumières de la scène (soleil, points, spots). Sans aucune lumière dans la scène, le sprite garde
+    /// sa pleine luminosité ; décocher pour qu'il ignore les lumières (effets lumineux, décors fixes...).
+    /// </summary>
+    public bool Lit = true;
+
     public bool FlipX = false;
     public bool FlipY = false;
 
@@ -101,6 +107,8 @@ public class SpriteRenderer : RenderableComponent
         };
 
         yield return new IntField { Label = "Order in Layer", Get = () => SortingOrder, Set = v => SortingOrder = v, Min = -32768, Max = 32767 };
+
+        yield return new BoolField { Label = "Lit", Get = () => Lit, Set = v => Lit = v };
 
         yield return new AssetPathField { Label = "Material", Extensions = new[] { ".kmat" }, Get = () => MaterialPath, Set = v => MaterialPath = v };
 
@@ -150,9 +158,11 @@ public class SpriteRenderer : RenderableComponent
         {
             var data = ParamSet.BuildUniforms(material!, camera?.ViewWidth ?? 0, camera?.ViewHeight ?? 0);
             if (data != null) shader.SetUniforms(data);
-            renderer.SetShader(shader);
-            renderer.ClearSdlError();
         }
+
+        // Éclairage : seulement avec une caméra (il faut des positions monde) ; sans lumière dans la scène, rien ne change
+        renderer.SetSpriteShader(shader, Lit && camera != null);
+        if (shader != null) renderer.ClearSdlError();
 
         if (Frame >= 0)
         {
@@ -171,12 +181,9 @@ public class SpriteRenderer : RenderableComponent
                 renderer.DrawTexture(Texture, x, y, w, h, Color, FlipX, FlipY, angle);
         }
 
-        if (shader != null)
-        {
-            // Les uniforms sont capturés par le batch au moment du draw : pas de flush forcé, les sprites partageant
-            // le même shader et les mêmes valeurs restent regroupés dans un seul draw call.
-            renderer.SetShader(null);
-        }
+        // Les uniforms sont capturés par le batch au moment du draw : pas de flush forcé, les sprites partageant
+        // le même shader et les mêmes valeurs restent regroupés dans un seul draw call.
+        renderer.SetShader(null);
     }
 }
 
@@ -202,11 +209,40 @@ public class MeshRenderer : RenderableComponent
     /// <summary>Reçoit les ombres des autres objets.</summary>
     public bool ReceiveShadows = true;
 
+    /// <summary>
+    /// Matériau (.kmat) : la Fragment() de son shader remplace la couleur de surface (texture * teinte). L'éclairage, les ombres
+    /// et le reflet restent ceux du moteur. Vide = rendu normal.
+    /// </summary>
+    public string MaterialPath = "";
+
+    /// <summary>Surcharges des paramètres du matériau pour cet objet : "Nom=v1/v2|Nom2=v" (vide = valeurs du matériau).</summary>
+    public string MaterialParams = "";
+
+    MaterialParamSet? paramSet;
+
+    MaterialParamSet ParamSet
+    {
+        get
+        {
+            paramSet ??= new MaterialParamSet { Changed = value => MaterialParams = value };
+            paramSet.Text = MaterialParams;   // se resynchronise si le champ a changé (chargement de scène, annulation...)
+            return paramSet;
+        }
+    }
+
     public override void Render(Renderer renderer, Camera? camera)
     {
         if (camera == null || gameObject == null) return;
 
-        renderer.DrawMesh(Meshes.Get(Mesh), transform.WorldMatrix, camera, Color, Texture, Smoothness, CastShadows, ReceiveShadows);
+        var material = string.IsNullOrEmpty(MaterialPath) ? null : MaterialCache.Get(MaterialPath);
+        var shader = material?.Shader;
+        if (shader != null)
+        {
+            var data = ParamSet.BuildUniforms(material!, camera.ViewWidth, camera.ViewHeight);
+            if (data != null) shader.SetUniforms(data);
+        }
+
+        renderer.DrawMesh(Meshes.Get(Mesh), transform.WorldMatrix, camera, Color, Texture, Smoothness, CastShadows, ReceiveShadows, shader);
     }
 
     public override IEnumerable<InspectorField> GetInspectorFields()
@@ -225,6 +261,13 @@ public class MeshRenderer : RenderableComponent
         yield return new FloatField { Label = "Smoothness", Get = () => Smoothness, Set = v => Smoothness = v, Min = 0f, Max = 1f };
         yield return new BoolField { Label = "Cast Shadows", Get = () => CastShadows, Set = v => CastShadows = v };
         yield return new BoolField { Label = "Receive Shadows", Get = () => ReceiveShadows, Set = v => ReceiveShadows = v };
+
+        yield return new AssetPathField { Label = "Material", Extensions = new[] { ".kmat" }, Get = () => MaterialPath, Set = v => MaterialPath = v };
+
+        var material = string.IsNullOrEmpty(MaterialPath) ? null : MaterialCache.Get(MaterialPath);
+        if (material != null)
+            foreach (var field in ParamSet.CreateFields(material))
+                yield return field;
 
         yield return new EnumField
         {

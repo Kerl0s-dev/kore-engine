@@ -43,6 +43,8 @@ public static class AssetInspector
             DrawAudio(path, readOnly);
         else if (ext == AnimationClip.Extension)
             ClipInspector.Draw(path, readOnly);
+        else if (ext == ".kmat")
+            DrawMaterial(path);
         else if (ext == ".shader" || ext == ".cs")
             DrawFiles(path);
         else
@@ -62,6 +64,50 @@ public static class AssetInspector
         }
 
         ImGui.EndChild();
+    }
+
+    // ---------------------------------------------------------------
+    // Matériaux
+    // ---------------------------------------------------------------
+
+    static void DrawMaterial(string path)
+    {
+        var material = MaterialCache.Get(path);
+
+        ImGui.TextDisabled("Material");
+
+        // Aperçu : une sphère dessinée avec le shader du matériau
+        float size = MathF.Min(ImGui.GetContentRegionAvail().X, 192f);
+        IntPtr preview = MaterialPreview.Get(path);
+        if (preview != IntPtr.Zero)
+            ImGui.Image(preview, new System.Numerics.Vector2(size, size));
+        else
+            ImGui.Dummy(new System.Numerics.Vector2(size, size));   // en cours de rendu
+
+        if (material == null)
+        {
+            ImGui.TextDisabled("Impossible to load the material.");
+            return;
+        }
+
+        ImGui.TextUnformatted($"Shader: {(string.IsNullOrEmpty(material.ShaderPath) ? "(none)" : material.ShaderPath)}");
+
+        if (material.Shader == null)
+        {
+            ImGui.TextColored(new System.Numerics.Vector4(0.9f, 0.45f, 0.4f, 1f), "Shader missing or in error (see the Console).");
+        }
+        else
+        {
+            foreach (var param in material.Params)
+            {
+                if (MaterialParamSet.IsBuiltIn(param)) continue;   // Time / Resolution : remplis par le moteur
+                var value = material.GetDefault(param);
+                ImGui.TextDisabled($"{param.Name}: {string.Join(", ", value.Select(v => v.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)))}");
+            }
+        }
+
+        ImGui.Separator();
+        DrawFiles(path);
     }
 
     // ---------------------------------------------------------------

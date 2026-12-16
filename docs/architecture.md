@@ -1,173 +1,236 @@
 # KoreEngine — Architecture
 
-> **Référence technique** — Basé sur le code source du **18/10/2026** et mis à jour le **26/10/2026** *(passage aux mètres, formes de collider, rotation physique et collisions SAT — voir [`physics.md`](physics.md))*.  
-> *Remplace la documentation du 09/09/2026 (Hub WPF, `GameObject.LocalPosition`, `InputManager`, `RectRenderer` et gravité globale obsolètes).*
+> Mis à jour à partir du code source complet le plus récent (archive du 18/10/2026). Remplace la version du 09/09/2026, qui décrivait encore un Hub WPF, `GameObject.LocalPosition`, `InputManager`, `RectRenderer` et une physique à gravité globale — tout cela a changé depuis.
+>
+> **Mise à jour du 26/10/2026** : passage aux mètres, formes de collider (boîte, cercle, capsule), rotation physique et collisions SAT. Détail dans [`physics.md`](physics.md).
 
----
+## Vue d'ensemble
 
-## 1. Vue d'ensemble & Stack technique
+KoreEngine est un moteur de jeu 2D écrit en C#/.NET 10, avec un éditeur intégré façon Unity (component-based, hot-reload de scripts, scènes sérialisées, prefabs) et un launcher façon Unity Hub pour gérer plusieurs projets.
 
-**KoreEngine** est un moteur de jeu 2D écrit en **C# / .NET 10** doté d'un éditeur intégré façon Unity *(composants, hot-reload de scripts, sérialisation de scènes, prefabs)* et d'un lanceur multi-projets façon Unity Hub.
+**Stack technique :**
 
-| Domaine | Technologie / Implémentation |
-| :--- | :--- |
-| **Rendu & Fenêtrage** | **SDL3** via `SDL3-CS` (paquets natifs Windows/Linux sélectionnés par `Condition="'$(OS)' == 'Windows_NT'"`) |
-| **Audio, Images & Texte** | `SDL3_mixer`, `SDL3_image`, `SDL3_ttf` (`FontManager`) |
-| **UI Éditeur** | **ImGui.NET 1.91.6.1** via un backend maison (`ImGuiBackend`) vers SDL3 |
-| **UI Hub** | Mini-toolkit maison directement sur `SDL_Renderer` + `SDL3_ttf` *(sans WPF ni ImGui — voir `docs/hub-and-build.md`)* |
-| **Scripting & Hot-Reload** | **Roslyn** (`Microsoft.CodeAnalysis.CSharp`, dans `Runtime`) + `AssemblyLoadContext` collectible |
+- **Rendu/fenêtrage** : SDL3 via le binding `SDL3-CS` (paquets natifs Windows et Linux, sélectionnés par `Condition="'$(OS)' == 'Windows_NT'"`).
+- **Audio** : SDL3_mixer, **images** : SDL3_image, **texte** : SDL3_ttf (`FontManager`).
+- **UI éditeur** : ImGui.NET 1.91.6.1, avec un backend maison (`ImGuiBackend`) vers SDL3.
+- **UI Hub** : mini-toolkit maison directement sur `SDL_Renderer` + SDL3_ttf (**plus de WPF**, pas d'ImGui) — voir `docs/hub-and-build.md`.
+- **Scripting/hot-reload** : Roslyn (`Microsoft.CodeAnalysis.CSharp`, référencé par `KoreEngine.Runtime`) + `AssemblyLoadContext` collectible.
 
----
+## Structure des projets
 
-## 2. Structure de la solution
-
-La solution `KoreEngine.slnx` est découpée en **trois projets** avec une dépendance stricte à sens unique (`Editor` → `Runtime`, tandis que `Hub` reste totalement indépendant) :
+Le moteur est scindé en **trois projets**, tous référencés par `KoreEngine.slnx` :
 
 ```text
 KoreEngine/
 ├── KoreEngine.slnx
 ├── Directory.Build.props             # VersionPrefix unique (1.0.0) → AssemblyVersion / FileVersion
-├── KoreEngine.Runtime/               # Library — Core, Components, Rendering, Physics, Assets, Scenes...
-├── KoreEngine.Editor/                # Library — Éditeur ImGui (ProjectReference vers Runtime)
-├── KoreEngine.Hub/                   # WinExe SDL — Launcher multi-projets ("Kore Engine Hub")
+├── KoreEngine.Runtime/               # Library — Core/, Components/, Rendering/, Physics/, Assets/, Scenes/, ...
+├── KoreEngine.Editor/                # Library — éditeur ImGui, ProjectReference vers Runtime
+├── KoreEngine.Hub/                   # WinExe SDL — launcher multi-projets (AssemblyName "Kore Engine Hub")
 └── docs/
 ```
 
-* **`KoreEngine.Runtime.csproj`** : Embarque les packages `SDL3-CS` (base, Image, Mixer, Shadercross, TTF) et Roslyn (`CopyLocalLockFileAssemblies=true`). Ne référence **jamais** `Editor` (la communication passe par des événements comme `SceneManager.OnSceneChanging`).
-* **`KoreEngine.Editor.csproj`** : Ajoute `ImGui.NET` et référence `Runtime` (SDL3 arrive transitivement). Tout code réservé à l'éditeur (surveillance de fichiers, appels `dotnet`) reste ici afin de ne pas alourdir les jeux exportés.
-* **`KoreEngine.Hub.csproj`** : Utilise uniquement `SDL3-CS`, Image et TTF *(police `Fonts/RobotoMono-VariableFont_wght.ttf` copiée à côté de l'exécutable)*. Il génère des fichiers texte et pilote `dotnet` en sous-processus.
+- `KoreEngine.Runtime.csproj` : packages SDL3-CS (base + Image + Mixer + Shadercross + TTF, variantes Windows/Linux) et Roslyn. `CopyLocalLockFileAssemblies=true`.
+- `KoreEngine.Editor.csproj` : `ImGui.NET` + `ProjectReference` vers Runtime (SDL3-CS arrive transitivement).
+- `KoreEngine.Hub.csproj` : SDL3-CS + Image + TTF uniquement. **Aucune référence** à Runtime ni Editor : il scaffolde des fichiers texte et pilote `dotnet` en sous-processus. La police du Hub (`Fonts/RobotoMono-VariableFont_wght.ttf`) est copiée à côté de l'exécutable.
 
-### Projets générés, distribution et versionnement
-* **Autonomie** : Chaque projet généré est son propre éditeur (`new EditorWindow(name, 1280, 720).Run()` dans `Program.cs`), le mode Play s'exécutant dans la même fenêtre. Un sous-projet `Player/` headless (sans ImGui) sert à exporter l'exécutable final.
-* **Dépendances binaires** : Un projet référence `Runtime.dll` et `Editor.dll` via `<HintPath>`. `ProjectScaffolder.CopyEngineDependencies` copie les DLL et les binaires natifs (`runtimes/{rid}/native/*`) **à la racine** à côté de l'exécutable. Cette copie n'est pas automatique : elle est synchronisée par `EditorLauncher.SyncEngineDependencies` (`RefreshDependencies`) **avant chaque lancement** depuis le Hub *(le moteur doit avoir été recompilé au préalable)*.
-* **Versionnement** : `ProjectInfoService.GetEngineVersion` lit le `FileVersion` du `KoreEngine.Runtime.dll` présent dans le `bin/Debug/net10.0` de **chaque projet** afin d'afficher la version réellement utilisée.
+Chaque projet de jeu généré par le Hub est **son propre éditeur** : `Program.cs` fait `new EditorWindow(name, 1280, 720).Run()`. Le bouton Play/Pause/Stop bascule un mode de simulation dans la même fenêtre. Un sous-projet `Player/` headless (sans ImGui) existe pour produire un exécutable sans éditeur.
 
----
+### Versionnement
 
-## 3. Organisation des dossiers et conventions
+`Directory.Build.props` définit `VersionPrefix`. Le Hub (`ProjectInfoService.GetEngineVersion`) affiche, pour chaque projet, le `FileVersion` du `KoreEngine.Runtime.dll` copié dans **son propre** `bin/Debug/net10.0` — donc la version réellement utilisée, pas celle du moteur source.
 
-La quasi-totalité des types réside dans le **namespace plat `KoreEngine`** (seules exceptions : `KoreEngine.UI`, `KoreEngine.Editor` et `KoreEngine.Hub.*`) : les scripts de jeu n'ont besoin que de `using KoreEngine;`. Chaque fichier regroupe un sous-système cohérent (jusqu'à ~600 lignes), et les panneaux d'éditeur volumineux utilisent des classes partielles (`Classe.Theme.cs`).
+## Organisation des dossiers
+
+Les types restent presque tous dans le namespace plat `KoreEngine` : les dossiers servent à ranger, pas à nommer, et les scripts de jeu n'ont donc besoin que de `using KoreEngine;`.
 
 ```text
 KoreEngine.Runtime/
-├── Application/    # GameLoop.cs (boucle du Player), ProjectSettings, Time, Input, KeyCode
-├── Assets/         # Assets.cs : AssetMeta/AssetPaths, import, TextureCache, FontManager, PrefabManager
+├── Application/    # GameLoop.cs : boucle du Player, ProjectSettings, Time, Input, KeyCode
+├── Assets/         # Assets.cs : AssetMeta/AssetPaths, réglages d'import, TextureCache, FontManager, PrefabManager
 ├── Audio/          # Audio.cs : AudioManager, AudioSource
 ├── Components/
 │   ├── Animation/  # Animator.cs (+ AnimationBinder), AnimationClip.cs (+ AnimatorController)
 │   ├── Lighting/   # Lights.cs : DirectionalLight, PointLight, SpotLight, SceneLighting
 │   ├── Rendering/  # Camera.cs, Renderers.cs (RenderableComponent, SpriteRenderer, MeshRenderer, ParticleSystem)
 │   └── UI/         # UI.cs : RectTransform, UICanvas/UIContext, UIElement/UIImage/UIText, UIButton
-├── Core/           # GameObject.cs (attributs, Component, GameObject, Transform), InspectorField.cs (+ KoreEvent)
+├── Core/           # GameObject.cs : attributs, Component, GameObject, Transform ; InspectorField.cs (+ KoreEvent)
 ├── Diagnostics/    # Logger.cs : Logger, FileLogger (player.log), Gizmo
 ├── Mathematics/    # Math.cs : Vector2/3, Color, Rectangle, Math, Math3D
-├── Physics/        # Physics.cs (Physics, Collider, PhysicsBody, ContactSolver...), CollisionSystem.cs, ShapeCollision.cs
-├── Rendering/      # Renderer.cs, Gpu.cs, Mesh, MeshPass, ShadowPass, Skybox, SpriteBatch, PostProcessor
+├── Physics/        # Physics.cs (Physics, Collider, PhysicsBody, ContactSolver...), CollisionSystem.cs (+ WorldShape), ShapeCollision.cs (+ ShapeRaycast)
+├── Rendering/      # Renderer.cs (+ RenderQueue, Layers), Gpu.cs (contexte, compilateur de shaders, textures, cubemap), Mesh, MeshPass, ShadowPass (+ ShadowMath), Skybox (SkyboxPass), SpriteBatch, PostProcessor
 │   └── Shaders/    # Material.cs (+ MaterialParamSet, ShaderParams), Shader.cs (+ ShaderCache, ShaderTemplate)
 └── Scenes/         # Scene.cs (Scene + SceneManager + SceneEnvironment), SceneSerializer.cs
 
 KoreEngine.Editor/
 ├── Build/  Scripting/   # BuildService (+ EnginePaths) ; ScriptCompiler (+ ScriptWatcher, ShaderWatcher)
 ├── Panels/              # Hierarchy, UIEditor, GameConsolePanels ; ScenePanel.* ; Inspector/ Project/ Timeline/
-├── EditorWindow.cs, EditorCommon.cs   # EditorSelection, ProjectContext, EditorIcons, Widgets, EditorCamera
+├── EditorWindow.cs, EditorCommon.cs   # EditorCommon : EditorSelection, ProjectContext, EditorIcons, Widgets, EditorCamera
 └── ExternalEditor.cs, ImGuiBackend.cs, Program.cs
 ```
 
----
+Conventions : un fichier par sous-système, qui regroupe les types liés (jusqu'à ~600 lignes) plutôt qu'un fichier par type ; un panneau de l'éditeur très long reste réparti en `Classe.Theme.cs` (classe partielle) ; ce qui sert uniquement à l'éditeur (lancer `dotnet`, surveiller des fichiers) ne va jamais dans le Runtime, car celui-ci est embarqué dans chaque jeu exporté.
 
-## 4. Boucles d'exécution
+## Séparation Runtime / Editor / Hub
 
-### Boucle de l'éditeur (`EditorWindow.Run`)
-1. **Entrées** : `Input.NewFrame()`, `SDL.PollEvent` transmis à ImGui, puis à `Input.HandleEvent` uniquement si ImGui ne capture pas le clavier *(fermeture → popup de confirmation)*.
-2. **Temps & fichiers** : Calcul de `dt` (clampé entre `0.0001` et `1/30` s) et mise à jour de `ScriptWatcher.Update`.
-3. **ImGui & raccourcis** : `NewFrame` et raccourcis éditeur *(voir `editor-guide.md`)*.
-4. **Transitions** : `SceneManager.ApplyPendingScene()` puis `ScriptWatcher.FinalizeUnloadIfPending()`.
-5. **Simulation** *(si `Playing`, hors pause ou sur Step)* : `GamePanel.BindUiSize()` suivi de `SceneManager.Update(dt)`.
-6. **Rendu** : Rendu de la **Scene view** dans sa `RenderTexture`, rendu de la **Game view** dans sa `RenderTexture`, puis rendu final de la fenêtre (dockspace, panneaux, ImGui, `Present`).
+`KoreEngine.Runtime` ne référence jamais `KoreEngine.Editor` — dépendance à sens unique stricte. `SceneManager` (Runtime) expose l'événement `OnSceneChanging`, consommé par l'Editor pour réagir (vider la sélection) sans que le Runtime ne connaisse l'Editor.
 
-#### Viewports Scene et Game
-* **Scene (`ViewportPanel`)** : Utilise toujours `EditorCamera` avec gizmos et sélection au clic, même en mode Play *(Pan = clic molette, Zoom = Ctrl + molette de `0.05` à `20`)*.
-* **Game (`GamePanel`)** : Utilise toujours `scene.Camera` avec sa couleur de fond. Permet de choisir la résolution : *Free*, `1920x1080`, `1280x720` ou `1024x768` *(ratio conservé avec bandes noires)*.
-* **Synchronisation UI/Souris** : `SceneManager.ViewportWidth/Height` et `ViewportMouseX/Y/InBounds` sont partagés. **Le Game view est l'unique propriétaire de la souris** ; avant la simulation, `GamePanel.BindUiSize()` rétablit la taille UI du Game view *(modifiée pendant le rendu du Scene view)*.
-* **Points d'attention** : La scène est rendue **deux fois par frame** *(sans impact tant que `Render()` est sans effet de bord)*. De plus, `GamePanel.RenderScene` met à jour `Camera.ViewWidth/ViewHeight` même en édition, ce qui modifie ces valeurs sérialisées dans le `.kscene` lors d'un redimensionnement du panneau.
+Les types sont presque tous dans le namespace plat `KoreEngine` ; exceptions : `KoreEngine.UI` (composants UI), `KoreEngine.Editor` (panneaux), `KoreEngine.Hub.*`.
 
-### Boucle du jeu buildé (`GameLoop`)
-Sans ImGui ni mode édition, avec rendu direct à l'écran :
-* Le constructeur crée la fenêtre, le `Renderer` et appelle `TextureCache.Init` — **il doit impérativement être instancié avant `SceneManager.LoadScene`**, faute de quoi les textures chargées durant la désérialisation restent nulles.
-* `Run()` exécute `ApplyPendingScene` → `NotifyStart`, puis boucle sur : entrées → redimensionnement → `ApplyPendingScene` → `UpdateViewportState()` *(taille fenêtre, souris, `Camera.ViewWidth/Height`)* → `SceneManager.Update(dt)` → `Clear` / `Render` / `Present`.
+## Distribution du moteur dans un projet généré
 
----
+Un projet généré référence le moteur **en binaire** (`<Reference><HintPath>` vers `KoreEngine.Runtime.dll` et `KoreEngine.Editor.dll`), jamais via `ProjectReference`. `ProjectScaffolder.CopyEngineDependencies` copie les dépendances runtime (ImGui.NET, Roslyn, SDL3…) et les binaires natifs de l'OS courant (`runtimes/{rid}/native/*`, copiés **à la racine** pour que `SDL3` soit toujours trouvé) à côté de l'exe.
 
-## 5. Hot-Reload des scripts
+**Cette copie ne se met jamais à jour toute seule.** Elle est refaite par `ProjectScaffolder.RefreshDependencies`, appelée par `EditorLauncher.SyncEngineDependencies` **avant chaque lancement** depuis le Hub. Prérequis : le moteur doit avoir été recompilé avant.
 
-```text
-Assets/**/*.cs ──▶ ScriptWatcher (1.5s) ──▶ ScriptCompiler (Roslyn) ──▶ ScriptsContext (ALC)
-                                                                                 │
-InspectorPanel (invalidé) ◀── Main Thread (Apply & Unload) ◀── SceneManager (Save & Reload)
-```
+## Boucle de l'éditeur (`EditorWindow.Run`)
 
-1. **Détection** : `ScriptWatcher` surveille `Assets/**/*.cs` via `FileSystemWatcher` avec un debounce de `1.5 s` (`BuildDelay`).
-2. **Compilation** : `ScriptCompiler.CompileAsync` compile en arrière-plan via Roslyn (`OptimizationLevel.Debug`) en référençant les assemblies chargés.
-3. **Isolation** : En cas de succès, un nouvel `AssemblyLoadContext` collectible (`ScriptsContext`) est créé ; l'ancien passe en `_pendingUnloadContext`.
-4. **Rechargement** : `OnCompileSuccess` sauvegarde la scène courante et prépare son rechargement (`next`). Sur le thread principal, `ApplyPendingScene()` bascule la scène puis `FinalizeUnloadIfPending()` tente de décharger l'ancien contexte *(jusqu'à 10 `GC.Collect()`, avertissement en cas d'échec)*.
-5. **Éditeur & Diagnostics** : `InspectorPanel.componentTypes` est invalidé pour rafraîchir *Add Component*. Les erreurs de compilation passent par `Logger.Error(message, fichier, ligne)` ; un double-clic dans la Console ouvre le fichier à la bonne ligne via `ExternalEditor.OpenFileAtLine` *(Visual Studio via `vswhere`/`devenv`, sinon éditeur par défaut de l'OS)*.
+Ordre par frame :
 
----
+1. **Input** : `Input.NewFrame()`, `SDL.PollEvent`, événements transmis à ImGui ; transmis au jeu (`Input.HandleEvent`) seulement si ImGui ne capture pas le clavier. Fermeture → popup de confirmation.
+2. **Taille de fenêtre**, **dt** (clampé entre `0.0001` et `1/30` s), `ScriptWatcher.Update`.
+3. **ImGui NewFrame**, raccourcis clavier (voir `editor-guide.md`).
+4. `SceneManager.ApplyPendingScene()` + `ScriptWatcher.FinalizeUnloadIfPending()`.
+5. **Simulation** (si `Playing`) : `GamePanel.BindUiSize()` puis `SceneManager.Update(dt)` — sauf en pause, hors demande de Step.
+6. **Rendu** : Scene view → `RenderTexture` avec l'`EditorCamera` ; Game view → `RenderTexture` avec la caméra de la scène ; puis écran réel : clear, dockspace, panneaux, ImGui, `Present`.
 
-## 6. Scènes, Prefabs et Cycle de vie
+### Deux viewports : Scene et Game
 
-### `SceneManager` & `Scene`
-* **`SceneManager`** *(statique)* : Gère `AssetsDirectory` *(par défaut `AppContext.BaseDirectory/Assets`, remplacé par l'éditeur au démarrage)*, indexe tous les `.kscene` via `ScanAndRegisterScenes()` *(en cas de doublon de nom, avertissement et la dernière scène l'emporte)*, et expose `LoadScene`, `LoadSceneFromFile`, `UnloadScene`, `NotifyPathRenamed`, `SaveLocked` *(bloque la sauvegarde pendant le Play)* et l'événement `OnSceneChanging`.
-* **`Scene`** : Contient `RootObjects`, `AllObjects`, `Collisions` et `Camera` *(le getter lève une exception sans caméra ; `FindCamera()` sélectionne la première trouvée ou crée « Main Camera »)*. `Update(dt)` s'exécute en **trois passes** : composants hors physique → `PhysicsBody` → `Collisions.Update`.
+- **Scene** (`ViewportPanel`) : toujours l'`EditorCamera`, toujours en mode édition (gizmos de transform, gizmos de caméra, sélection au clic), y compris pendant le Play. Pan = clic molette, zoom = Ctrl+molette (`0.05`–`20`).
+- **Game** (`GamePanel`) : toujours `scene.Camera`, rendu avec la couleur de fond de la caméra. Liste déroulante de résolution : *Free* (la texture suit la taille du panneau), `1920x1080`, `1280x720`, `1024x768` (ratio conservé, bandes noires).
+- **État global partagé** : `SceneManager.ViewportWidth/Height` (échelle de `UICanvas`) et `ViewportMouseX/Y/InBounds` (lus par `UIButton`). **Le Game view est le seul propriétaire de la souris** ; le Scene view garde sa souris locale. Avant la simulation, `GamePanel.BindUiSize()` replace la taille UI sur celle du Game view (le Scene view l'a modifiée pendant son rendu).
+- La scène est rendue **deux fois par frame**. `Render()` n'ayant pas de `dt`, c'est sans effet, mais un `Render()` avec effets de bord s'exécuterait deux fois.
+- `GamePanel.RenderScene` met à jour `Camera.ViewWidth/ViewHeight` de la caméra de scène à la taille du Game view, **même en mode édition**. Ces champs sont sérialisés dans le `.kscene` : ils changent donc avec la taille du panneau (bruit dans les diffs, sans conséquence fonctionnelle puisqu'ils sont recalés à chaque frame).
 
-### Sérialisation (`.kscene` / `.kprefab`) et Prefabs
-Le format utilise des blocs à accolades en `InvariantCulture` (`Object: obj_N { ... Component: Type { ... } }`) précédés, pour les scènes, d'un en-tête facultatif (`Scene: Nom`, `Skybox.*`, `EditorView.*` restauré uniquement à l'ouverture d'une *autre* scène).
+## Pipeline de hot-reload des scripts
 
-* **Champs pris en charge** : Champs publics d'instance non `readonly` (`int`, `float`, `double`, `bool`, `string`, `byte`, `long`, `Vector2`, `Rectangle`, `Color`, enums) hors `[NonSerialized]`.
-* **Références & Ressources** : Les références `GameObject`/`Component` sont écrites `@obj_2` ou `@obj_2:Camera` *(omises si externes à la scène/sous-arbre)*. Une chaîne `TexturePath` charge automatiquement le champ `IntPtr Texture` via `TextureCache`.
-* **`KoreEvent` & Hooks** : Les listeners persistants d'un `KoreEvent` sont sérialisés nativement (`OnClick.Listener: Cible|Composant|Méthode|Argument`, échappés via `Uri.EscapeDataString`). Les composants complexes peuvent surcharger `Serialize()` / `Deserialize(List<string>)`.
-* **Ordre de chargement (`LoadObjectsInto`)** :
-  1. Création des `GameObject` vides ;
-  2. Création des composants et application des champs (`ApplyFields`) ;
-  3. Ajout d'un `Transform` par défaut si manquant ;
-  4. Rétablissement de la hiérarchie via `Transform.AttachToParentKeepLocal` *(pour conserver les coordonnées locales du fichier)* ;
-  5. Résolution des références `@obj_N`.
-* **Prefabs & Clonage** : `PrefabManager` (`PrefabFiles`, `Save`, `Instantiate`) et `GameObject.Instantiate` reposent sur la même sérialisation d'arborescence *(les références externes au sous-arbre cloné ne sont pas copiées)*. `Assets/ProjectSettings.txt` stocke quant à lui `StartupScene`.
+**Composants impliqués :** `ScriptWatcher` → `ScriptCompiler` → `SceneManager` → `InspectorPanel`.
 
-### Cycle de vie des composants
-* **`Start()`** : Appelé une seule fois au passage de `Playing` à `true` (ou juste après le chargement de la scène de démarrage dans un jeu buildé).
-* **`OnDestroy()`** : Appelé lors du retrait d'un composant ou de la suppression d'un objet/scène. **Attention :** lors d'un `GameObject.Destroy()`, `OnDestroy()` peut être invoqué **plusieurs fois** sur un même composant — il doit donc être **idempotent** *(comme dans `AudioSource`)*.
+1. `ScriptWatcher` surveille `Assets/**/*.cs` (`FileSystemWatcher`), debounce de 1.5 s (`BuildDelay`).
+2. `ScriptCompiler.CompileAsync` compile avec Roslyn sur un thread de fond (références = assemblies chargés, `OptimizationLevel.Debug`).
+3. Succès → nouvel `AssemblyLoadContext` collectible (`ScriptsContext`) ; l'ancien est mis en attente (`_pendingUnloadContext`).
+4. `OnCompileSuccess` : sauvegarde de la scène courante et préparation du rechargement (`LoadSceneFromFile` remplit `next`).
+5. Thread principal : `ApplyPendingScene()` bascule `current = next`, puis `FinalizeUnloadIfPending()` tente de décharger l'ancien contexte (jusqu'à 10 `GC.Collect()`, avertissement loggé si échec).
+6. `InspectorPanel.componentTypes` est invalidé sur `OnCompileSuccess` (rescan du menu *Add Component*, dédoublonné par nom).
 
----
+**Erreurs de compilation** : chaque diagnostic d'erreur est loggé via `Logger.Error(message, fichier, ligne)` ; dans la Console, un double-clic ouvre le fichier à la ligne fautive (`ExternalEditor.OpenFileAtLine`, Visual Studio via `vswhere`/`devenv`, sinon ouverture par défaut de l'OS).
 
-## 7. Espace, Physique et Collisions
+## Système de scènes
 
-### Coordonnées et `Transform`
-* **Repère** : Unités en **mètres** (`Renderer.PixelsPerUnit = 100`), axe **Y vers le haut** (`Vector2.Up = (0, 1)`), rotations en **degrés dans le sens anti-horaire positif**. La conversion vers l'écran (Y vers le bas) est isolée dans `Camera.WorldToScreen` / `ScreenToWorld`.
-* **`Transform`** : Composant `[UnremovableComponent]` présent sur chaque `GameObject`. Expose les valeurs locales (`Position`, `Rotation`, `Scale`), les propriétés monde calculées (`WorldPosition`, `WorldRotation`, `WorldScale`), `SetParent` *(conserve la position monde)*, `Translate` et `Rotate`.
+### `SceneManager` (Runtime, statique)
 
-### Physique et `CollisionSystem` *(détails dans [`physics.md`](physics.md))*
-* **`PhysicsBody`** : `Velocity`, `IsStatic`, `GravityScale` (1), `Friction` (amortissement horizontal), `SurfaceFriction` (0,4, Coulomb), `Mass` (1), `Restitution` (0), `MaxFallSpeed`, `FreezeRotation` (`true` par défaut), `AngularVelocity`, `AngularDrag` (0,05), `ApplyForce` / `ApplyImpulse`.
-* **`CollisionSystem`** : Pipeline hybride $O(n^2)$ combinant **Swept AABB** *(boîtes alignées sans rotation physique)* et **SAT** *(OBB, cercle, capsule avec points de contact et impulsions)*. **Les deux colliders d'une paire doivent posséder un `PhysicsBody`** *(y compris pour les triggers et les murs statiques)*, sinon la paire est ignorée.
-* **Callbacks** : `OnCollision(Collider)` et `OnTriggerEnter(Collider)` sont virtuels sur `Component` et appelés à chaque frame de chevauchement *(sans normale ni profondeur de pénétration)*.
+- `AssetsDirectory` : par défaut `AppContext.BaseDirectory/Assets` (jeu buildé) ; l'Editor l'écrase au démarrage avec le vrai dossier du projet.
+- `ScanAndRegisterScenes()` : registre nom → chemin de tous les `.kscene` sous `Assets/` ; deux scènes de même nom → avertissement, la dernière gagne.
+- `LoadScene(name)` / `LoadSceneFromFile(path)` : **sauvegardent d'abord la scène courante** (si `SaveLocked` est faux), puis désérialisent la nouvelle dans `next`. `ApplyPendingScene()` la rend courante et appelle `FindCamera()`.
+- `OnSceneChanging` (pas `OnSceneChanged`), `UnloadScene`, `NotifyPathRenamed(old, new)`, `SaveLocked` (verrouille la sauvegarde pendant le Play), `CurrentScenePath`.
 
-> **⚠️ Limites connues (Physique)**
-> * **Gravité dépendante de la masse** : `Physics.CalculatePhysics` applique `Velocity.Y += gravity * GravityScale * Mass * dt` (`gravity = -9.81f`).
-> * **Objets physiques enfants** : `PhysicsBody` et `CollisionSystem` modifient `transform.Position` *(local)* alors que `Collider.Bounds` lit `WorldPosition` — la position du parent est ignorée lors de la résolution.
+### `Scene`
 
----
+`RootObjects` (objets sans parent), `AllObjects` (aplati), `Collisions`, `Camera` (**le getter lève une exception si la scène n'a pas de caméra**). `FindCamera()` prend la première `Camera` trouvée, sinon **crée un objet « Main Camera »**. `Update` en trois passes : composants hors `PhysicsBody` → `PhysicsBody` → `Collisions.Update`. `Remove` (appelle `OnDestroy` récursivement, détache, désenregistre les colliders), `DestroyAll`, `RefreshColliders`, `RegisterColliders(obj)`.
 
-## 8. Systèmes complémentaires & Points d'attention
+### Format `.kscene` et sérialisation (`SceneSerializer`)
 
-* **Animation** : `AnimationStateMachine` gère les états, transitions (`Func<bool>`) et `Animation.FromStrip`.
-  * **⚠️ Bug connu** : `SpriteRenderer.Render` écrase actuellement le `SourceRect` de la frame courante par `(0, 0, FrameSize)` — la machine d'états avance, mais seule la première frame est affichée *(voir `components-reference.md`)*.
-* **UI (`KoreEngine.UI`)** : `UICanvas` (référence 1920×1080 mise à l'échelle selon `SceneManager.ViewportWidth/Height`), `UIElement`, `UIImage` et `UIButton` *(3 états visuels + `KoreEvent OnClick`)*. Sans `ViewportWidth/Height` renseigné, l'échelle vaut `0` et l'UI est invisible.
-* **`KoreEvent`** : Résout les méthodes publiques d'instance `void` *(0 ou 1 paramètre `string`/`int`/`float`/`bool`)* **par nom d'objet à chaque appel** *(robuste au hot-reload ; en cas d'homonymes, le premier objet est retenu)*.
-* **Input** : Classe statique `Input` (`NewFrame`, `HandleEvent`, `GetKey`, `GetKeyDown`, `GetKeyUp`, `GetAnyKey*`).
-  * **⚠️ Comportement actuel** : `GetKey(k)` n'est vrai que lors de la réception d'un événement clavier (et de l'auto-répétition OS), `GetKeyDown(k)` reste vrai **indéfiniment** après la première pression (`keysDown` n'est jamais vidé), et `GetKeyUp(k)` reste toujours faux *(voir `components-reference.md`)*.
-* **Rendu & Ressources** :
-  * `Renderer` (`DrawRect*`, `DrawTexture*`, conversion mètres/pixels via `PixelsPerUnit = 100`) et `RenderTexture` (`BeginRender` / `EndRender`).
-  * `TextureCache` : met aussi en cache les échecs (`IntPtr.Zero`) et ré-enracine les chemins `/Assets/` et `/Packages/` via `Resolve(path)` pour les jeux buildés.
-  * `FontManager` (`SDL3_ttf`, recrée une texture à chaque `DrawText`) et `AudioManager` (`SDL3_mixer`, `Init()`/`Quit()` appelés par l'éditeur mais **pas** par `GameLoop`).
-* **Types mathématiques** : `Vector2` (`struct float`), `Rectangle` (`struct float` en mètres, où `Y` est le bord bas et `Bottom = Y + Height` le bord haut en espace monde) et `Color` (`class` RGB sans alpha).
-* **Build joueur** : Trois implémentations coexistent, une seule est reliée au bouton **Build** de l'éditeur *(voir `docs/hub-and-build.md`)*.
+Blocs à accolades (`Object: obj_N { … Component: Type { … } }`), nombres en `InvariantCulture`.
+
+L'en-tête, avant le premier `Object:`, contient `Scene: Nom` puis des lignes de réglages facultatives (les anciennes scènes n'en ont pas, et un moteur qui ne les connaît pas les ignore) :
+
+- `Skybox.Face0…5`, `Skybox.Tint`, `Skybox.Rotation` : la skybox de la scène (`SceneEnvironment`).
+- `EditorView.Mode` (`3D` / `2D`), `EditorView.Pivot`, `Yaw`, `Pitch`, `Distance`, `Position`, `Zoom` : la caméra de la Scene view (`SceneEditorView`), écrite par l'éditeur à chaque sauvegarde via `SceneManager.OnSceneSaving` et remise en place à l'ouverture d'une autre scène (`EditorSceneView`). Le jeu l'ignore ; recharger la même scène (Stop du Play, hot-reload) ne déplace pas la caméra.
+
+- **Champs sérialisés automatiquement** : champs publics d'instance non `readonly` de type `int`, `float`, `double`, `bool`, `string`, `byte`, `long`, `Vector2`, `Rectangle`, `Color`, ou enum — sauf `[NonSerialized]`. Les chaînes contenant un espace sont entre guillemets.
+- **Références** : champs de type `GameObject` ou `Component` écrits `@obj_2` / `@obj_2:Camera` et résolus après création de tous les objets. Une référence vers un objet hors de la scène (ou du sous-arbre cloné) est omise.
+- **Convention `XxxPath` → `Xxx`** : une chaîne `TexturePath` charge automatiquement le champ `IntPtr Texture` via `TextureCache` au chargement.
+- **`KoreEvent`** : tout champ public de type `KoreEvent` est sérialisé par le sérialiseur lui-même, une ligne par listener : `OnClick.Listener: Cible|Composant|Méthode|Argument` (chaque partie échappée par `Uri.EscapeDataString`). Aucun code spécifique dans le composant.
+- **Hooks personnalisés** : `Component.Serialize()` / `Deserialize(List<string>)` pour les listes et types complexes (ex. `Animator`).
+- **Ordre de chargement** (`LoadObjectsInto`) : (1) création des objets, **sans composant** ; (2) création/attache de tous les composants et `ApplyFields` ; (3) garde-fou : un `Transform` par défaut est ajouté aux objets qui n'en ont pas ; (4) hiérarchie rétablie via `Transform.AttachToParentKeepLocal` — les positions du fichier sont des valeurs **locales**, `SetParent` (qui conserve la position monde) ne doit donc **pas** être utilisé ici ; (5) résolution des références.
+
+## Prefabs (`PrefabManager`) et `GameObject.Instantiate`
+
+Un `GameObject` et sa hiérarchie peuvent être sérialisés dans un `.kprefab` (même format que les scènes, sans en-tête `Scene:`, via `SerializeObjectTree` / `DeserializeObjectTree`). `PrefabManager` : `PrefabFiles()`, `Save(obj, path)`, `Instantiate(path, scene, parent?, position?)`.
+
+`GameObject.Instantiate(Scene, Vector2? position)` fonctionne par le même aller-retour de sérialisation. **Limite** : les champs qui référencent un objet hors de la hiérarchie clonée ne sont pas recopiés. Dans l'éditeur, *Duplicate* (menu contextuel de la Hierarchy) s'appuie sur `Instantiate`.
+
+## `ProjectSettings`
+
+`Assets/ProjectSettings.txt` (format texte minimal) : pour l'instant uniquement `StartupScene`, la scène chargée au démarrage d'un jeu buildé. Se règle dans l'éditeur via *Set as Startup Scene* (clic droit sur un `.kscene`).
+
+## Cycle de vie des composants
+
+- `Start()` : une seule fois quand `Playing` passe à `true` (`Scene.Start()`) ; en jeu buildé, juste après le chargement de la scène de démarrage.
+- `OnDestroy()` : retrait du composant (`RemoveComponent`), `Scene.Remove`, `DestroyAll`. **Peut être appelé plusieurs fois** sur un même composant lors d'un `GameObject.Destroy()` (appel direct, puis `Scene.Remove` → `DestroyRecursive`) : le rendre idempotent (c'est le cas d'`AudioSource`, qui remet ses handles à zéro).
+
+## `Transform`, hiérarchie et coordonnées
+
+`Transform` est un **composant** (`[UnremovableComponent]`) présent sur tout `GameObject` (`gameObject.transform`). Champs locaux : `Position`, `Rotation` (degrés), `Scale` (défaut `(1,1)`). Propriétés en lecture : `WorldPosition` (tient compte de l'échelle et de la rotation du parent), `WorldRotation`, `WorldScale`, `Parent`. `SetParent(parent, scene)` **préserve** position/rotation/échelle monde ; `IsDescendantOf`, `Translate`, `Rotate`.
+
+Convention : **Y vers le haut** en espace monde ; la conversion vers l'écran (Y vers le bas) se fait uniquement dans `Camera.WorldToScreen` / `ScreenToWorld`. Les unités du monde sont des **mètres** (`Renderer.PixelsPerUnit` = 100 pixels par mètre ; `Zoom` = facteur d'échelle supplémentaire monde → écran). Les rotations sont en degrés, **sens anti-horaire positif**. `Vector2.Up = (0, 1)`. Voir `physics.md`.
+
+**Limite connue** : `PhysicsBody` et `CollisionSystem` écrivent dans `transform.Position` (valeur **locale**), alors que `Collider.Bounds` lit `WorldPosition`. Pour un objet physique **enfant** d'un autre objet, l'intégration et la résolution de collision ignorent la position du parent.
+
+## Physique
+
+### `PhysicsBody`
+
+`Velocity` (m/s), `IsStatic`, `GravityScale` (1), `Friction` (0, amortissement horizontal), `SurfaceFriction` (0,4, coefficient de Coulomb), `Mass` (1), `Restitution` (0 = pas de rebond), `MaxFallSpeed` (m/s), `FreezeRotation` (`true` par défaut), `AngularVelocity` (°/s), `AngularDrag` (0,05), `PreviousPosition` (masqué). `ApplyForce` (÷ masse) / `ApplyImpulse`. `IsGrounded` a été supprimé.
+
+`Update(dt)` : `Physics.CalculatePhysics` (gravité + friction), clamp de chute, **seule intégration de la position** (`transform.Position += Velocity * dt`), puis, si `FreezeRotation` est faux, amortissement angulaire et rotation autour du centre de masse.
+
+### `Physics`
+
+`Physics.gravity = -9.81f` (statique). `CalculatePhysics` applique `Velocity.Y += gravity * GravityScale * Mass * dt` : **l'accélération dépend donc de la masse**, contrairement à une vraie gravité. Friction : `Velocity.X *= Pow(1 − Friction, dt)`.
+
+### `CollisionSystem`
+
+Paires O(n²), pipeline **hybride** : **Swept AABB** pour deux boîtes alignées sur les axes sans rotation physique, **SAT** (OBB, cercle, capsule) avec points de contact et impulsions dès qu'une forme est tournée, arrondie ou qu'un corps dynamique peut tourner. **Les deux colliders d'une paire doivent avoir un `PhysicsBody`** (un mur statique doit donc avoir un `PhysicsBody` avec `IsStatic`), sinon la paire est ignorée — y compris pour les triggers. Deux statiques : ignorés. Statique + dynamique : le dynamique est repoussé. Deux dynamiques : répartition selon la masse. `Restitution` = max des deux corps. Détails (solveur d'impulsions, friction de Coulomb, inertie, limites) dans [`physics.md`](physics.md).
+
+`Collider` : `Shape` (`Box`, `Circle`, `Capsule`), `Width/Height` et `OffsetX/OffsetY` en mètres (`float`), `Tag`, `IsTrigger`, `GetWorldShape()`, `Bounds` (AABB **englobant** la forme, rotation et échelle comprises).
+
+**Callbacks de collision** : `OnCollision(Collider)` et `OnTriggerEnter(Collider)` sont virtuels sur `Component` ; `Collider` les renvoie vers les autres composants du même `GameObject` (`DispatchCollision` / `DispatchTrigger`). Ils sont appelés à chaque frame de chevauchement. Aucune normale ni profondeur de pénétration n'est transmise aux scripts.
+
+## Animation
+
+`AnimationFrame` (`SourceRect`, `Duration`), `Animation` (`Name`, `Frames`, `Loop`, `FromStrip(...)`), `AnimationStateMachine` (états + transitions `Func<bool>`, `Update`, `GoTo`, `CurrentFrame`, `IsFinished`). `Animator` reconstruit la machine depuis `Definitions` / `Transitions` éditées dans l'Inspector. **⚠** `SpriteRenderer.Render` écrase actuellement le `SourceRect` de la frame courante par `(0, 0, FrameSize)` : la machine d'états avance bien, mais l'affichage reste sur la première frame de la feuille (voir `components-reference.md`).
+
+## UI (`KoreEngine.UI`)
+
+- **`UIElement`** (abstrait) : `Rect` (coordonnées de référence), `Visible`, `Canvas`. `ScreenX/Y/Width/Height` = valeurs × `Canvas.ScaleX/Y`. `Render` délègue à `Draw` si `Visible`.
+- **`UICanvas`** : `ReferenceWidth/Height` (1920×1080), `ScaleX/Y` = `SceneManager.ViewportWidth/Height ÷ Reference`. `Add<T>(element)` crée un `GameObject` enfant ; le canvas doit déjà être dans la scène. `Canvas` est une référence sérialisée (`@obj_N:UICanvas`).
+- **`UIButton`** : trois textures (normal/hover/pressed) + chemins ; `KoreEvent OnClick` (listeners persistants configurables dans l'Inspector + abonnés par code via `AddListener`). Souris via `SceneManager.ViewportMouseX/Y/InBounds` et `SDL.GetMouseState`.
+- **`UIImage`** : texture + `Filtering` (défaut `Linear`).
+
+Dans le jeu buildé, `GameLoop.UpdateViewportState()` renseigne cet état chaque frame (voir plus bas) ; sans cela, `ScaleX` vaudrait 0 et les éléments UI seraient invisibles.
+
+### `KoreEvent` (style UnityEvent)
+
+`KoreEvent.Listeners` : liste de `PersistentListener` (`TargetObject` = **nom** du GameObject, `ComponentType`, `MethodName`, `Argument` encodé en chaîne). Méthodes appelables : publiques, d'instance, `void`, 0 ou 1 paramètre `string`/`int`/`float`/`bool`. `Invoke()` exécute les listeners persistants puis les abonnés code. La résolution se fait **par nom à chaque appel** (robuste au hot-reload) ; deux objets de même nom → le premier est appelé.
+
+## Input
+
+`Input` (statique, `KoreEngine`) : `NewFrame()`, `HandleEvent(SDL.Event)`, `GetKey`, `GetKeyDown`, `GetKeyUp`, `GetAnyKey`, `GetAnyKeyDown` ; `KeyCode` mappe les touches SDL. **⚠ Comportement actuel** : `GetKey(k)` n'est vrai que pour la frame où un événement de touche enfoncée est reçu (et se répète au rythme de l'auto-répétition de l'OS), tandis que `GetKeyDown(k)` reste vrai **indéfiniment** après la première pression (l'ensemble `keysDown` n'est jamais vidé) et `GetKeyUp(k)` reste faux. Les noms ne suivent donc pas la sémantique d'Unity — voir `components-reference.md`.
+
+## Boucle de jeu buildé (`GameLoop`)
+
+Zéro dépendance à ImGui/Editor, pas de mode édition, rendu direct à l'écran. Le constructeur crée la fenêtre, le `Renderer` et appelle `TextureCache.Init` : **il doit être appelé avant `SceneManager.LoadScene`**, sinon les textures chargées pendant la désérialisation restent à zéro.
+
+`Run()` : `ApplyPendingScene` → `NotifyStart` → boucle : input → resize → `ApplyPendingScene` → **`UpdateViewportState()`** (taille de fenêtre → `SceneManager.Viewport*`, souris, `ViewWidth/Height` de la caméra) → `SceneManager.Update(dt)` (toujours) → `Clear(Camera.Color)` / `Render` / `Present`.
+
+## Rendu et ressources
+
+- **`Renderer`** : `Clear`, `Present`, `Flush`, `DrawRect` / `DrawRectOutline`, `DrawTexture`, `DrawTexturePart` (surcharges avec ou sans `Camera`, flip, rotation). `Renderer.PixelsPerUnit` (100) convertit les mètres en pixels.
+- **Sprites éclairés** (`SpriteLighting`, `SpriteBatch`) : le vertex de `SpriteBatch` porte la position monde (calculée par `Camera.ScreenToWorld` pour les sprites éclairés, 0 sinon). Un pipeline « lit » existe par défaut et pour chaque shader utilisateur (`Shader.LitPipeline`, variante générée par `ShaderTemplate`) ; son fragment shader reçoit l'éclairage au **uniform buffer 0** (`SpriteLighting.Pack`) et ses paramètres éventuels au buffer 1. Sans lumière dans la scène (`SceneLighting.AnyLight`), le pipeline normal est utilisé.
+- **Matériaux sur maillages** (`MeshPass.GetMaterialPipeline`) : le fragment shader des maillages est recomposé avec le `Fragment()` du shader à la place de « texture × teinte » (`MeshPass.BuildMaterialFragmentHlsl`), un pipeline par shader, compilé au premier usage ; paramètres au buffer 1. Échec de compilation = rendu normal.
+- **Aperçus de matériaux** (`MaterialPreview`, Editor) : une sphère dessinée avec le shader dans une `RenderTexture` 128×128, rendue à la demande (2 par image au plus) par `MaterialPreview.Update`, appelé dans la boucle de l'éditeur ; refaite quand le matériau ou son shader change.
+- **`RenderTexture`** : `BeginRender` / `EndRender` flushent et réinitialisent le clip rect ; `Resize` est sans effet si la taille est identique.
+- **`TextureCache`** : cache chemin → texture ; **un échec de chargement est mis en cache** (`IntPtr.Zero`) ; `Get` renvoie `Zero` (sans mise en cache) tant que `Init` n'a pas été appelé. `Resolve(path)` ré-enracine les chemins contenant `/Assets/` ou `/Packages/` sur les dossiers du projet courant (`SceneManager.AssetsDirectory` et son voisin `Packages`), pour qu'un jeu buildé charge ses propres copies.
+- **`FontManager`** : SDL3_ttf, cache de polices par `(chemin, taille)` ; `DrawText` recrée une texture à chaque appel.
+- **`AudioManager`** : wrapper SDL3_mixer (`LoadAudio`, pistes, volume, pitch, position 3D) ; `Init()` / `Quit()` doivent être appelés par le programme (l'éditeur le fait, `GameLoop` non).
+
+## Types de base
+
+- **`Vector2`** (struct, `float`) : opérateurs `+ − * /` (vecteur et scalaire), `Zero/One/NegativeOne/Up(0,1)/Down(0,−1)/Left/Right`, `Length`, `LengthSquared`, `Normalize`, `Distance`, `Dot`, `Cross`, `Lerp`, `LerpUnclamped`, égalité.
+- **`Rectangle`** (struct, **`float`**, mètres) : `X, Y, Width, Height`, `Left/Right/Top/Bottom`, `Intersects`. En espace monde (Y vers le haut), `Y` est le bord bas et `Bottom = Y + Height` le bord haut.
+- **`Color`** (classe) : `R, G, B` (int), `Black/White/Red/Green/Blue` ; pas d'alpha (paramètre `byte a` du `Renderer`).
+
+## Pipeline de build joueur
+
+Voir `docs/hub-and-build.md` : trois implémentations coexistent, une seule est branchée à une UI (bouton **Build** de l'éditeur).
