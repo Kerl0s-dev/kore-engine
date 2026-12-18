@@ -90,7 +90,14 @@ public static class AssetInspector
             return;
         }
 
-        ImGui.TextUnformatted($"Shader: {(string.IsNullOrEmpty(material.ShaderPath) ? "(none)" : material.ShaderPath)}");
+        // Changer le shader réécrit la ligne "Shader:" du .kmat ; le matériau est relu à l'image suivante
+        string shaderPath = material.ShaderPath;
+        string pickedShader = InspectorPanel.DrawAssetPathField("Shader", shaderPath, new[] { ".shader" }, $"matshader_{path.GetHashCode()}");
+        if (pickedShader != shaderPath)
+        {
+            Material.SetShader(path, pickedShader);
+            return;
+        }
 
         if (material.Shader == null)
         {

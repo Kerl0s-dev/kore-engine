@@ -142,6 +142,8 @@ Un matériau (`.kmat`) a un **aperçu en sphère** (éclairée, dessinée avec s
 - dans le **picker** de matériau (grille de miniatures) et, dans le champ, la miniature du matériau choisi ;
 - dans l'Inspector du **SpriteRenderer**, du **MeshRenderer** et de **PostProcessing**, via ce même champ `Material`.
 
+Le champ **Shader** de l'Inspector d'un `.kmat` permet de **changer le shader** du matériau : il réécrit la ligne `Shader:` du fichier (chemin de projet) et conserve les autres lignes, donc les valeurs de paramètres écrites dans le `.kmat` restent (ignorées par un shader qui n'a pas ces paramètres). Choisir « None » vide la ligne.
+
 Les aperçus se mettent à jour quand le `.kmat` ou son shader changent (rechargement à chaud). Un matériau dont le shader est absent ou en erreur s'affiche comme une sphère grise, avec un message dans l'Inspector et dans la Console.
 
 ## Prefabs

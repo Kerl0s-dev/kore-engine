@@ -104,7 +104,8 @@ public partial class ProjectPanel
             ".ttf", ".otf",
             ".wav", ".mp3", ".ogg", ".flac",
             ".kanim",
-            ".kmat"
+            ".kmat",
+            ".shader"   // pour le champ Shader d'un matériau
         };
 
         foreach (var root in folderRoots)

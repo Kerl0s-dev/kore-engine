@@ -33,6 +33,48 @@ public sealed class Material
         return value;
     }
 
+    /// <summary>
+    /// Change le shader d'un .kmat : réécrit sa ligne "Shader:" (ajoutée en tête si elle n'existe pas). Les autres lignes
+    /// (valeurs de paramètres) sont conservées telles quelles, ainsi que l'encodage et les fins de ligne du fichier.
+    /// Le shader est écrit en chemin de projet ("Assets/Shaders/x.shader"), que Load sait retrouver même si le fichier est déplacé.
+    /// Le cache des matériaux est vidé : le prochain Get relit le fichier. Retourne false si l'écriture a échoué.
+    /// </summary>
+    public static bool SetShader(string assetPath, string shaderPath)
+    {
+        string file = TextureCache.Resolve(assetPath);
+
+        try
+        {
+            byte[] bytes = File.ReadAllBytes(file);
+            bool bom = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF;
+            string text = System.Text.Encoding.UTF8.GetString(bytes, bom ? 3 : 0, bytes.Length - (bom ? 3 : 0));
+            string newline = text.Contains("\r\n") ? "\r\n" : "\n";
+
+            var lines = text.Split(new[] { "\r\n", "\n" }, StringSplitOptions.None).ToList();
+            string line = $"Shader: {AssetPaths.ToProjectPath(shaderPath)}";
+
+            int index = lines.FindIndex(l =>
+            {
+                int colon = l.IndexOf(':');
+                return colon > 0 && l[..colon].Trim() == "Shader";
+            });
+
+            if (index >= 0) lines[index] = line;
+            else lines.Insert(0, line);
+
+            File.WriteAllBytes(file, new System.Text.UTF8Encoding(bom).GetPreamble()
+                .Concat(System.Text.Encoding.UTF8.GetBytes(string.Join(newline, lines))).ToArray());
+        }
+        catch (Exception ex)
+        {
+            Logger.Error($"[Material] Impossible de changer le shader de '{assetPath}' : {ex.Message}");
+            return false;
+        }
+
+        MaterialCache.Clear();
+        return true;
+    }
+
     public static Material? Load(string assetPath)
     {
         string file = TextureCache.Resolve(assetPath);
